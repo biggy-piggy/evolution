@@ -1,0 +1,336 @@
+import { expect, test, type Page } from '@playwright/test'
+
+test.use({ viewport: { width: 960, height: 540 } })
+
+declare global {
+  interface Window {
+    orbitDraws: number
+    orbitClipboard: {
+      requestedUrl?: string
+      rejectWrite?: () => void
+    }
+  }
+}
+
+async function observeDraws(page: Page) {
+  await page.addInitScript(() => {
+    window.orbitDraws = 0
+    const prototype = WebGL2RenderingContext.prototype
+    prototype.drawElements = new Proxy(prototype.drawElements, {
+      apply(draw, context: WebGL2RenderingContext, args) {
+        const result = Reflect.apply(draw, context, args)
+        if (
+          args[1] > 0 &&
+          context.canvas instanceof HTMLCanvasElement &&
+          context.canvas.isConnected &&
+          !context.isContextLost()
+        ) {
+          window.orbitDraws += 1
+        }
+        return result
+      },
+    })
+  })
+}
+
+function drawCount(page: Page) {
+  return page.evaluate(() => window.orbitDraws)
+}
+
+async function expectRendered(page: Page, afterDraws = 0) {
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 12_000 })
+  await expect.poll(() => drawCount(page), { timeout: 12_000 }).toBeGreaterThan(afterDraws)
+  await expect(page.locator('button[aria-label^="Стоянка "]')).toHaveCount(5)
+}
+
+function collectBrowserErrors(page: Page) {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => {
+    if (message.type() === 'error') errors.push(message.text())
+  })
+  return errors
+}
+
+test('A3: на Эйре доступны пять племён, выбор Ару и возврат на орбиту', async ({ page }) => {
+  const errors = collectBrowserErrors(page)
+  await observeDraws(page)
+  await page.goto('./?seed=eyra')
+
+  const eyra = page.getByRole('heading', { name: 'Эйра', exact: true })
+  const tribes = page.getByRole('group', { name: 'Племена', exact: true })
+  const aru = page.getByRole('heading', { name: 'Ару', exact: true })
+  await expectRendered(page)
+  await expect(eyra).toBeVisible()
+  await expect(tribes.getByRole('button')).toHaveCount(5)
+  for (const name of ['Ару', 'Нэя', 'Торо', 'Кай', 'Сив']) {
+    const tribe = tribes.getByRole('button', { name, exact: true })
+    await expect(tribe).toBeVisible()
+    await expect(tribe).toBeEnabled()
+  }
+
+  await expect(aru).toBeHidden()
+  await tribes.getByRole('button', { name: 'Ару', exact: true }).click()
+  await expect(aru).toBeVisible()
+
+  const drawsBeforeOrbit = await drawCount(page)
+  await page.getByRole('button', { name: 'На орбиту', exact: true }).click()
+  await expect(aru).toBeHidden()
+  await expectRendered(page, drawsBeforeOrbit)
+  await expect(tribes).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('A3: новые миры меняют seed, ссылки открываются в новом контексте', async ({ page, browser }) => {
+  test.setTimeout(90_000)
+  const errors = collectBrowserErrors(page)
+  await page.setViewportSize({ width: 800, height: 450 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await observeDraws(page)
+  await page.goto('./?seed=eyra')
+  await expectRendered(page)
+  const eyra = page.getByRole('heading', { name: 'Эйра', exact: true })
+  const worldName = page.getByRole('heading', { level: 1 })
+  await expect(eyra).toBeVisible()
+  const eyraLink = page.url()
+  const newWorld = page.getByRole('button', { name: 'Новый мир', exact: true })
+
+  const drawsOnEyra = await drawCount(page)
+  await newWorld.click()
+  await expect(page).toHaveURL(url => {
+    const seed = url.searchParams.get('seed')
+    return Boolean(seed && seed !== 'eyra')
+  })
+  await expect(worldName).not.toHaveText('Эйра')
+  await expect(newWorld).toBeEnabled()
+  await expectRendered(page, drawsOnEyra)
+  const randomWorldLink = page.url()
+  const randomSeed = new URL(randomWorldLink).searchParams.get('seed')
+  await expect(worldName).toHaveText(/\S/)
+  const randomName = await worldName.innerText()
+
+  const drawsOnFirstWorld = await drawCount(page)
+  await newWorld.click()
+  await expect(page).toHaveURL(url => {
+    const seed = url.searchParams.get('seed')
+    return Boolean(seed && seed !== 'eyra' && seed !== randomSeed)
+  })
+  await expect(worldName).not.toHaveText('Эйра')
+  await expect(newWorld).toBeEnabled()
+  await expectRendered(page, drawsOnFirstWorld)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+
+  const drawsOnSecondWorld = await drawCount(page)
+  await page.getByRole('button', { name: 'Вернуть Эйру', exact: true }).click()
+  await expect(page).toHaveURL(url => url.searchParams.get('seed') === 'eyra')
+  await expect(eyra).toBeVisible()
+  await expectRendered(page, drawsOnSecondWorld)
+  expect(errors).toEqual([])
+  const viewport = page.viewportSize()
+  await page.close()
+
+  const replay = await browser.newPage({ reducedMotion: 'reduce', viewport })
+  const replayErrors = collectBrowserErrors(replay)
+  try {
+    await observeDraws(replay)
+    await replay.goto(randomWorldLink)
+    await expect(replay).toHaveURL(url => url.searchParams.get('seed') === randomSeed)
+    await expect(replay.getByRole('heading', { level: 1 })).toHaveText(randomName)
+    await expectRendered(replay)
+    await expect(replay.getByRole('alert')).toHaveCount(0)
+
+    await replay.goto(eyraLink)
+    await expect(replay).toHaveURL(url => url.searchParams.get('seed') === 'eyra')
+    await expect(replay.getByRole('heading', { name: 'Эйра', exact: true })).toBeVisible()
+    await expectRendered(replay)
+    await expect(replay.getByRole('group', { name: 'Племена', exact: true }).getByRole('button'))
+      .toHaveCount(5)
+    await expect(replay.getByRole('alert')).toHaveCount(0)
+    expect(replayErrors).toEqual([])
+  } finally {
+    await replay.close()
+  }
+})
+
+test('A3: на 390 × 844 проекция выбранной стоянки после полёта вне карточки', async ({ page }) => {
+  test.setTimeout(60_000)
+  const viewport = { width: 390, height: 844 }
+  const errors = collectBrowserErrors(page)
+  await page.setViewportSize(viewport)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await observeDraws(page)
+  await page.goto('./?seed=eyra')
+  await expectRendered(page)
+
+  const marker = page.locator('button[aria-label="Стоянка Ару"]')
+  const card = page.locator('section').filter({
+    has: page.getByRole('heading', { name: 'Ару', exact: true }),
+  })
+  // The marker can be hidden near the camp. Its CSS coordinates still contain the projection.
+  const projection = () => marker.evaluate(button => {
+    const style = getComputedStyle(button)
+    const x = Number.parseFloat(style.getPropertyValue('--marker-x'))
+    const y = Number.parseFloat(style.getPropertyValue('--marker-y'))
+    const overlay = button.parentElement?.getBoundingClientRect()
+    if (!overlay || !Number.isFinite(x) || !Number.isFinite(y)) return null
+    return { x: overlay.left + x, y: overlay.top + y }
+  })
+  const before = await projection()
+  await page.getByRole('group', { name: 'Племена', exact: true })
+    .getByRole('button', { name: 'Ару', exact: true }).click()
+  await expect(card).toBeVisible()
+  await expect(marker).toHaveAttribute('aria-pressed', 'true')
+
+  let previous: { x: number; y: number } | undefined
+  let stableSamples = 0
+  await expect.poll(async () => {
+    const [pin, panel] = await Promise.all([projection(), card.boundingBox()])
+    if (!pin || !panel) {
+      stableSamples = 0
+      previous = undefined
+      return { pin, panel, settled: false }
+    }
+
+    const moved = !before || Math.hypot(pin.x - before.x, pin.y - before.y) >= 1
+    const stationary = previous && Math.hypot(pin.x - previous.x, pin.y - previous.y) < 0.5
+    stableSamples = moved && stationary ? stableSamples + 1 : 0
+    previous = pin
+    const insideViewport = pin.x >= 0 && pin.y >= 0 && pin.x < viewport.width && pin.y < viewport.height
+    const outsideCard = pin.x < panel.x || pin.x >= panel.x + panel.width ||
+      pin.y < panel.y || pin.y >= panel.y + panel.height
+    return { pin, panel, settled: stableSamples >= 2, insideViewport, outsideCard }
+  }, { timeout: 15_000 }).toMatchObject({
+    settled: true,
+    insideViewport: true,
+    outsideCard: true,
+  })
+
+  await test.step('Клик по Сив в списке при 568 × 320 открывает карточку', async () => {
+    await page.setViewportSize({ width: 568, height: 320 })
+    await page.goto('./?seed=0')
+    await expectRendered(page)
+
+    const siv = page.getByRole('group', { name: 'Племена', exact: true })
+      .getByRole('button', { name: 'Сив', exact: true })
+    await expect(siv).toBeInViewport({ ratio: 1 })
+    await siv.click()
+    await expect(page.locator('section[data-camp="true"]')
+      .getByRole('heading', { name: 'Сив', exact: true })).toBeVisible()
+    await expect(siv).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  expect(errors).toEqual([])
+})
+
+test('A3: поворот скрывает метку Торо, сброс возвращает выбор Ару по метке', async ({ page }) => {
+  test.setTimeout(60_000)
+  await page.setViewportSize({ width: 1440, height: 810 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const errors = collectBrowserErrors(page)
+  await observeDraws(page)
+  await page.goto('./?seed=eyra')
+  await expectRendered(page)
+
+  const toro = page.locator('button[aria-label="Стоянка Торо"]')
+  await expect(toro).toBeVisible()
+  await page.locator('canvas').focus()
+  for (let step = 0; step < 9; step++) {
+    await page.keyboard.press('ArrowRight')
+  }
+  await expect(toro).toHaveJSProperty('hidden', true)
+  await expect(page.locator('button[aria-label^="Стоянка "]')).toHaveCount(5)
+
+  await page.getByRole('button', { name: 'Вернуть исходный ракурс', exact: true }).click()
+  await expect(toro).toBeVisible()
+  await page.getByRole('button', { name: 'Стоянка Ару', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Ару', exact: true })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Племена', exact: true })
+    .getByRole('button', { name: 'Ару', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  expect(errors).toEqual([])
+})
+
+test('A3: у мира с seed=29 все пять меток стоянок доступны при 844 × 390', async ({ page }) => {
+  test.setTimeout(45_000)
+  await page.setViewportSize({ width: 844, height: 390 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const errors = collectBrowserErrors(page)
+  await observeDraws(page)
+  await page.goto('./?seed=29')
+  await expectRendered(page)
+
+  for (const name of ['Ару', 'Нэя', 'Торо', 'Кай', 'Сив']) {
+    const marker = page.getByRole('button', { name: 'Стоянка ' + name, exact: true })
+    await expect(marker).toBeInViewport({ ratio: 1 })
+    await marker.click({ trial: true })
+  }
+  expect(errors).toEqual([])
+})
+
+test('A3: у мира с seed=0 все пять меток стоянок доступны при 667 × 375', async ({ page }) => {
+  test.setTimeout(45_000)
+  await page.setViewportSize({ width: 667, height: 375 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const errors = collectBrowserErrors(page)
+  await observeDraws(page)
+  await page.goto('./?seed=0')
+  await expectRendered(page)
+
+  for (const name of ['Ару', 'Нэя', 'Торо', 'Кай', 'Сив']) {
+    const marker = page.getByRole('button', { name: 'Стоянка ' + name, exact: true })
+    await expect(marker).toBeVisible()
+    await expect(marker).toBeInViewport({ ratio: 1 })
+    await marker.click({ trial: true })
+  }
+  expect(errors).toEqual([])
+})
+
+test('A3: запоздалый отказ копирования старой ссылки сохраняет новый URL', async ({ page }) => {
+  test.setTimeout(45_000)
+  await page.setViewportSize({ width: 800, height: 450 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const errors = collectBrowserErrors(page)
+  await observeDraws(page)
+  await page.addInitScript(() => {
+    const clipboard: Window['orbitClipboard'] = {}
+    window.orbitClipboard = clipboard
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      configurable: true,
+      value: (url: string) => {
+        clipboard.requestedUrl = url
+        return new Promise<void>((_, reject) => {
+          clipboard.rejectWrite = () => reject(new DOMException('Clipboard denied', 'NotAllowedError'))
+        })
+      },
+    })
+  })
+  await page.goto('./?seed=eyra')
+  await expectRendered(page)
+
+  const eyraUrl = page.url()
+  await page.getByRole('button', { name: 'Скопировать ссылку с seed', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.orbitClipboard.requestedUrl)).toBe(eyraUrl)
+
+  const drawsOnEyra = await drawCount(page)
+  const newWorld = page.getByRole('button', { name: 'Новый мир', exact: true })
+  await newWorld.click()
+  await expect(page).toHaveURL(url => {
+    const seed = url.searchParams.get('seed')
+    return Boolean(seed && seed !== 'eyra')
+  })
+  await expect(newWorld).toBeEnabled()
+  await expectRendered(page, drawsOnEyra)
+  const newUrl = page.url()
+
+  const urlAfterReject = await page.evaluate(async () => {
+    const { rejectWrite } = window.orbitClipboard
+    if (!rejectWrite) throw new Error('Вызов writeText не перехвачен')
+    rejectWrite()
+    // Let the pending clipboard handler observe the rejection before reading the URL.
+    await Promise.resolve()
+    return window.location.href
+  })
+  expect(urlAfterReject).toBe(newUrl)
+  await expect(page).toHaveURL(newUrl)
+  expect(errors).toEqual([])
+})
