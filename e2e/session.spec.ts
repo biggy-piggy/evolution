@@ -349,6 +349,7 @@ test('E1 · неполный шаг у финиша восстанавливае
 })
 
 test('E1 · финиш переживает перезагрузку, три главы ведут в архив и обратно', async ({ page }) => {
+  if (process.env.CI) test.setTimeout(240_000)
   const written: string[] = []
   await page.exposeFunction('captureSessionSeed', (value: string) => { written.push(value) })
   await page.addInitScript(() => {
@@ -487,11 +488,14 @@ test('E1 · B «Переправа» не читает и не перезапи�
   await waitForTick(page, 7_200)
 })
 
-async function expectWarning(page: Page) {
-  await expect.poll(() => page.evaluate(() => window.sessionProbe.saves.some(save => save.kind === 'warning'))).toBe(true)
+async function expectWarning(page: Page, expectedMessage?: string) {
+  // The Worker reports load warnings before sending ready.
   const warning = await page.evaluate(() => window.sessionProbe.saves.find(save => save.kind === 'warning')?.message)
-  expect(warning?.trim()).toBeTruthy()
-  await expect(page.getByRole('alert').filter({ hasText: warning })).toBeVisible()
+  if (!warning?.trim()) throw new Error('Worker не прислал непустое предупреждение к моменту готовности мира')
+  if (expectedMessage !== undefined) expect(warning).toBe(expectedMessage)
+  const alert = page.getByRole('alert').filter({ hasText: warning })
+  await expect(alert).toBeVisible()
+  await expect(alert).toHaveText(warning)
 }
 
 async function startAnotherWorld(page: Page) {
@@ -508,7 +512,10 @@ async function startAnotherWorld(page: Page) {
   return next!
 }
 
-for (const damage of ['состояние', 'версия правил'] as const) {
+for (const [damage, expectedWarning] of [
+  ['состояние', 'Сохранение повреждено: неверный шаг, уровень моря или генератор случайных чисел.'],
+  ['версия правил', 'Сохранение несовместимо с текущей версией игры.'],
+] as const) {
   test(`E1 · повреждённое сохранение (${damage}) предупреждает и позволяет начать новый мир`, async ({ page }) => {
     await openWorld(page)
     await play(page)
@@ -539,7 +546,7 @@ for (const damage of ['состояние', 'версия правил'] as cons
 
     await page.reload()
     await waitForTick(page, 0)
-    await expectWarning(page)
+    await expectWarning(page, expectedWarning)
     await expect(status(page, /^Партия восстановлена/)).toHaveCount(0)
     const next = await startAnotherWorld(page)
     await pauseAndSave(page, 10, next)

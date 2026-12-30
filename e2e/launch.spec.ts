@@ -98,9 +98,9 @@ function drawCount(page: Page) {
   return page.evaluate(() => window.launchGraphicsProbe.draws)
 }
 
-async function expectRendered(page: Page, afterDraws = 0) {
-  await expect(page.locator('canvas')).toBeVisible({ timeout: 12_000 })
-  await expect.poll(() => drawCount(page), { timeout: 12_000 }).toBeGreaterThan(afterDraws)
+async function expectRendered(page: Page, afterDraws = 0, timeout = 12_000) {
+  await expect(page.locator('canvas')).toBeVisible({ timeout })
+  await expect.poll(() => drawCount(page), { timeout }).toBeGreaterThan(afterDraws)
   await expect(page.getByRole('alert')).toHaveCount(0)
 }
 
@@ -108,36 +108,44 @@ function getRetry(page: Page) {
   return page.getByRole('button', { name: 'Повторить', exact: true })
 }
 
-async function expectPaintedPixels(page: Page) {
+async function expectPaintedPixels(page: Page, timeout: number) {
   await expect.poll(() => page.evaluate(() => Boolean(window.launchGraphicsProbe.pixels)), {
     message: 'В кадре должны быть неоднородные пиксели сцены',
-    timeout: 12_000,
+    timeout,
   }).toBe(true)
 }
 
 test('A1: сцена рисуется, а «Новый мир» меняет изображение', async ({ page }) => {
-  test.setTimeout(45_000)
+  test.setTimeout(process.env.CI ? 120_000 : 45_000)
+  const sceneTimeout = process.env.CI ? 40_000 : 12_000
   const errors = collectBrowserErrors(page)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await observeGraphics(page, 'available', true)
   await page.goto('./')
 
-  await expectRendered(page)
-  await expectPaintedPixels(page)
-  const initialDraws = await drawCount(page)
+  await expectRendered(page, 0, sceneTimeout)
+  await expectPaintedPixels(page, sceneTimeout)
+  const initialSeed = new URL(page.url()).searchParams.get('seed')
 
-  const newWorld = page.getByRole('button', { name: 'Новый мир', exact: true })
-  await newWorld.evaluate(button => {
-    button.addEventListener('click', () => {
-      const probe = window.launchGraphicsProbe
-      probe.previousPixels = probe.pixels
-      probe.pixels = undefined
-      probe.capturePixels = true
-    }, { capture: true, once: true })
+  await page.getByRole('button', { name: 'Новый мир', exact: true }).click()
+  await expect(page).toHaveURL(url => {
+    const seed = url.searchParams.get('seed')
+    return Boolean(seed && seed !== initialSeed)
+  }, { timeout: sceneTimeout })
+  await expect(page.getByRole('button', { name: 'Пуск', exact: true })).toBeEnabled({ timeout: sceneTimeout })
+  await expect(page.getByRole('timer', { name: 'Время мира', exact: true })).toHaveText('00:00')
+
+  // The old canvas can keep drawing while the next session is loading.
+  const { draws, previousPixels } = await page.evaluate(() => {
+    const probe = window.launchGraphicsProbe
+    probe.previousPixels = probe.pixels
+    probe.pixels = undefined
+    probe.capturePixels = true
+    return { draws: probe.draws, previousPixels: probe.previousPixels }
   })
-  await newWorld.click()
-  await expectRendered(page, initialDraws)
-  await expectPaintedPixels(page)
+  await expectRendered(page, draws, sceneTimeout)
+  await expectPaintedPixels(page, sceneTimeout)
+  expect(await page.evaluate(() => window.launchGraphicsProbe.pixels)).not.toBe(previousPixels)
   expect(errors).toEqual([])
 })
 

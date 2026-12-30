@@ -167,7 +167,7 @@ test('B1/B2/B3: повтор сохраняет условия, поздний �
   if (!first) throw new Error('Worker не прислал ready')
 
   await button(page, 'Пуск').click()
-  await expect(timer(page)).toContainText(/12:0[2-9]/)
+  await expect(timer(page)).toContainText(/12:0[2-9]/, { timeout: 15_000 })
   const oldSnapshot = await page.evaluate(() => window.crossingProbe.running?.reply)
   expect(oldSnapshot).toMatchObject({ type: 'snapshot', sessionId: first.sessionId })
   expect(oldSnapshot?.snapshot.tick).toBeGreaterThanOrEqual(7_220)
@@ -324,7 +324,7 @@ test('B3: вход из обычного мира, Новый мир и возв
   const crossing = await opening(page)
   expect(crossing).toMatchObject({ tick: 7_200 })
   await button(page, 'Пуск').click()
-  await expect(timer(page)).toContainText(/12:0[2-9]/)
+  await expect(timer(page)).toContainText(/12:0[2-9]/, { timeout: 15_000 })
 
   await button(page, 'Новый мир').click()
   await expect(page).toHaveURL(url => {
@@ -350,7 +350,7 @@ test('B1/B3: скрытие замораживает ход без догоня�
   await openCrossing(page, 10)
   expect(await opening(page)).toMatchObject({ tick: 7_200, food: 10 })
   await button(page, 'Пуск').click()
-  await expect(timer(page)).toContainText(/12:0[2-9]/)
+  await expect(timer(page)).toContainText(/12:0[2-9]/, { timeout: 15_000 })
 
   await setHidden(page, true)
   // Let the visibility command and any in-flight snapshot reach the UI.

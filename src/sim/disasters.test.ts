@@ -672,7 +672,7 @@ test('a ceasefire prevents a renewed war over the same river for 2000 ticks', ()
   expect(renewed.eventId).not.toBe(peace.eventId)
 })
 
-test('ordinary worlds can stay at peace or go to war and survive to tick 18000', { timeout: 20000 }, () => {
+test('ordinary worlds can stay at peace or go to war and survive to tick 18000', { timeout: process.env.CI ? 45000 : 20000 }, () => {
   let worldsAtPeace = 0
   let worldsAtWar = 0
   let worldsWithConfirmedEvacuations = 0

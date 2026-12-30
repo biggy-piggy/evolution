@@ -185,7 +185,7 @@ test('C3: обычная Эйра проходит шесть эпох, оста
 })
 
 test('C3: история места сохраняет контекст и доступна всем пяти племенам после финиша', async ({ page }) => {
-  test.setTimeout(120_000)
+  test.setTimeout(process.env.CI ? 360_000 : 120_000)
   const sessionId = await openEyra(page)
   const history = button(page, 'История места')
   const present = button(page, 'К настоящему')

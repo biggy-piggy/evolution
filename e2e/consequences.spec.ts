@@ -214,7 +214,7 @@ test.describe('1440×810', () => {
   })
 
   test('D2 · паводок Ару закрывает переправу, остаётся в архиве и даёт вернуться домой', async ({ page }) => {
-    test.setTimeout(45_000)
+    test.setTimeout(process.env.CI ? 150_000 : 45_000)
     const liveTime = (tick: number) => {
       const seconds = Math.floor(tick / 10)
       return [Math.floor(seconds / 60), seconds % 60].map(value => String(value).padStart(2, '0')).join(':')
@@ -431,7 +431,7 @@ async function checkLastMinute(page: Page, seed: string, uprising: boolean) {
 test.describe('390×844', () => {
   test.use({ viewport: { width: 390, height: 844 } })
   test('D3 · мирная ветка показывает пользу прогноза и сохраняет архив', async ({ page }) => {
-    test.setTimeout(60_000)
+    test.setTimeout(process.env.CI ? 150_000 : 60_000)
     await checkLastMinute(page, 'eyra', false)
   })
 })
