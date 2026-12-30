@@ -191,3 +191,18 @@ export function sculptWalker(animal: boolean) {
   }
   return shape.finish()
 }
+
+export function sculptCanoe() {
+  const shape = new Carving()
+  const random = randomFor('canoe')
+  shape.profile([0, 0, 0], [[-0.09, 0.12, 0.64], [0.02, 0.25, 0.90], [0.14, 0.31, 1.0],
+    [0.14, 0.23, 0.82], [0.035, 0.10, 0.58]], 12, 0xa45525, () => 0, 0)
+  for (const z of [-0.28, 0.26]) {
+    shape.stone([0, 0.21, z], [0.13, 0.16, 0.10], 0x8e5028, random)
+    shape.stone([0, 0.37, z], [0.075, 0.084, 0.069], 0xd7a077, random)
+  }
+  shape.branch([-0.44, 0.01, 0.37], [0.31, 0.32, 0.03], 0.042, 0.022, 0xf0c283, random)
+  shape.branch([0.44, 0.01, -0.13], [-0.31, 0.32, -0.47], 0.042, 0.022, 0xf0c283, random)
+  shape.stone([0, 0.19, 0.63], [0.09, 0.095, 0.084], 0xffca63, random)
+  return shape.finish()
+}

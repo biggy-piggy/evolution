@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest'
+import type { Command, Reply, Snapshot } from '../sim/protocol'
+import type { WorldMap } from '../world/types'
+import { createSession, formatTime, readSession, sessionUrl, type SessionWorker } from './session'
+
+const eyra = { seed: 'eyra', stock: 80 } as const
+const map: WorldMap = {
+  seed: 'eyra', seaLevel: 0, generatorVersion: 1, cells: [], starts: [], faces: [], usedFallback: false,
+}
+const snapshot = (tick: number): Snapshot => ({ tick, seaLevel: 0, communities: [], events: [] })
+
+function setup() {
+  const workers: FakeWorker[] = []
+  const session = createSession(() => {
+    const worker = new FakeWorker()
+    workers.push(worker)
+    return worker
+  })
+  return { session, workers }
+}
+
+class FakeWorker implements SessionWorker {
+  onmessage: SessionWorker['onmessage'] = null
+  onerror: SessionWorker['onerror'] = null
+  onmessageerror: SessionWorker['onmessageerror'] = null
+  commands: Command[] = []
+  terminated = false
+
+  postMessage(command: Command) { this.commands.push(command) }
+  terminate() { this.terminated = true }
+  reply(reply: Reply) { this.onmessage?.(new MessageEvent('message', { data: reply })) }
+}
+
+describe('сессия', () => {
+  it('запускает обычную игру и демонстрацию на паузе с их скоростями', () => {
+    const { session, workers } = setup()
+    session.start({ seed: 'other', stock: null }, false)
+    expect(workers[0].commands).toEqual([
+      { type: 'start', sessionId: 1, seed: 'other', stock: null, speed: 1, paused: true, hidden: false },
+    ])
+    session.start(eyra, true)
+    expect(workers[1].commands).toEqual([
+      { type: 'start', sessionId: 2, seed: 'eyra', stock: 80, speed: 2, paused: true, hidden: true },
+    ])
+  })
+
+  it('во время движения обновляет ref на каждом снимке, а HUD при смене секунды или событий', () => {
+    const { session, workers } = setup()
+    session.start(eyra, false)
+    workers[0].reply({ type: 'ready', sessionId: 1, map, snapshot: snapshot(7200) })
+    session.togglePause()
+    const initial = session.getState()
+    workers[0].reply({ type: 'snapshot', sessionId: 1, snapshot: snapshot(7201) })
+    expect(initial.world?.playback.current.tick).toBe(7201)
+    expect(session.getState()).toBe(initial)
+    const event = { id: 'shore', title: 'Отступило море', kind: 'shore', tick: 7202, cellId: 0, reason: 'Лёд', participants: [], causeIds: [] }
+    workers[0].reply({ type: 'snapshot', sessionId: 1, snapshot: { ...snapshot(7202), events: [event] } })
+    expect(session.getState().snapshot?.events).toEqual([event])
+    workers[0].reply({ type: 'snapshot', sessionId: 1, snapshot: { ...snapshot(7210), events: [event] } })
+    expect(session.getState().snapshot?.tick).toBe(7210)
+    expect(session.getState().world).toBe(initial.world)
+  })
+
+  it.each(['ручная пауза', 'скрытие вкладки'])('%s публикует промежуточную позицию и поздний ответ', (suspension) => {
+    const { session, workers } = setup()
+    session.start(eyra, false)
+    const worker = workers[0]
+    worker.reply({ type: 'ready', sessionId: 1, map, snapshot: snapshot(10370) })
+    session.togglePause()
+
+    const intermediate = snapshot(10376)
+    worker.reply({ type: 'snapshot', sessionId: 1, snapshot: intermediate })
+    expect(session.getState().snapshot?.tick).toBe(10370)
+    if (suspension === 'ручная пауза') session.togglePause()
+    else session.setHidden(true)
+    expect.soft(session.getState().snapshot).toBe(intermediate)
+
+    const late = snapshot(10378)
+    worker.reply({ type: 'snapshot', sessionId: 1, snapshot: late })
+    expect.soft(session.getState().snapshot).toBe(late)
+    worker.reply({ type: 'snapshot', sessionId: 1, snapshot: snapshot(10377) })
+    expect(session.getState().snapshot).toBe(late)
+  })
+
+  it('при перезапуске держит прежнюю карту до ready и отбрасывает запоздавшие ответы и ошибки', () => {
+    const { session, workers } = setup()
+    session.start(eyra, false)
+    const old = workers[0]
+    old.reply({ type: 'ready', sessionId: 1, map, snapshot: snapshot(7200) })
+    const priorWorld = session.getState().world
+    const lateMessage = old.onmessage
+    const lateError = old.onerror
+    session.start({ ...eyra, stock: 10 }, false)
+    expect(old.commands.at(-1)).toEqual({ type: 'stop', sessionId: 1 })
+    expect(old.terminated).toBe(true)
+    lateMessage?.(new MessageEvent('message', { data: { type: 'finished', sessionId: 1, snapshot: snapshot(10800) } }))
+    lateError?.({ message: 'Запоздалая ошибка' } as ErrorEvent)
+    workers[1].reply({ type: 'error', sessionId: 1, message: 'Чужой ответ' })
+    expect(session.getState()).toMatchObject({ status: 'loading', world: priorWorld })
+    workers[1].reply({ type: 'ready', sessionId: 2, map: { ...map }, snapshot: snapshot(7200) })
+    expect(session.getState().world?.playback).not.toBe(priorWorld?.playback)
+    expect(session.getState().world?.map).not.toBe(priorWorld?.map)
+  })
+
+  it('сохраняет ручную паузу независимо от видимости и фиксирует финиш', () => {
+    const { session, workers } = setup()
+    session.start(eyra, false)
+    const worker = workers[0]
+    worker.reply({ type: 'ready', sessionId: 1, map, snapshot: snapshot(7200) })
+    session.togglePause()
+    session.setSpeed(4)
+    session.setHidden(true)
+    session.togglePause()
+    session.setHidden(false)
+    expect(session.getState()).toMatchObject({ paused: true, speed: 4 })
+    expect(worker.commands.slice(1)).toEqual([
+      { type: 'resume', sessionId: 1 }, { type: 'speed', sessionId: 1, speed: 4 },
+      { type: 'visibility', sessionId: 1, hidden: true }, { type: 'pause', sessionId: 1 },
+      { type: 'visibility', sessionId: 1, hidden: false },
+    ])
+    worker.reply({ type: 'finished', sessionId: 1, snapshot: snapshot(10800) })
+    session.togglePause()
+    expect(session.getState()).toMatchObject({ status: 'finished', paused: true, snapshot: { tick: 10800 } })
+    expect(worker.terminated).toBe(true)
+  })
+
+  it('показывает ошибку активной партии и освобождает Worker', () => {
+    const { session, workers } = setup()
+    session.start(eyra, false)
+    workers[0].reply({ type: 'error', sessionId: 1, message: 'Повреждённая карта' })
+    expect(session.getState()).toMatchObject({ status: 'error', error: 'Повреждённая карта', paused: true })
+    expect(workers[0].terminated).toBe(true)
+  })
+})
+
+describe('ссылки и календарь', () => {
+  it('сохраняет начальные условия демонстрации и очищает их для обычного мира', () => {
+    const url = 'https://example.test/evolution/?seed=old&scene=eyra&stock=10&keep=yes#view'
+    expect(readSession(url)).toEqual({ seed: 'eyra', stock: 10 })
+    expect(sessionUrl(url, eyra)).toBe('https://example.test/evolution/?scene=eyra&stock=80&keep=yes#view')
+    expect(sessionUrl(url, { seed: 'new', stock: null })).toBe('https://example.test/evolution/?seed=new&keep=yes#view')
+    expect(readSession('https://example.test/?scene=eyra&stock=99')).toEqual({ seed: 'eyra', stock: 80 })
+    expect(readSession('https://example.test/?seed=0&stock=10')).toEqual({ seed: '0', stock: null })
+  })
+
+  it('показывает полные секунды в формате mm:ss', () => {
+    expect([0, 9, 10, 7209, 7210, 10800, 18000].map(formatTime))
+      .toEqual(['00:00', '00:00', '00:01', '12:00', '12:01', '18:00', '30:00'])
+  })
+})

@@ -1,7 +1,10 @@
-import type { MeshStandardMaterial } from 'three'
+import type { IUniform, MeshStandardMaterial } from 'three'
 import { hashNoise } from './weatherShaders'
 
-export const textureTerrain: MeshStandardMaterial['onBeforeCompile'] = shader => {
+export function textureTerrain(shader: Parameters<MeshStandardMaterial['onBeforeCompile']>[0],
+  tide: IUniform<number>, seaLevel: number) {
+  shader.uniforms.uTide = tide
+  shader.uniforms.uSeaLevel = { value: seaLevel }
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vGround;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = position;')
@@ -9,9 +12,16 @@ export const textureTerrain: MeshStandardMaterial['onBeforeCompile'] = shader =>
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>
 varying vec3 vGround;
+uniform float uTide;
+uniform float uSeaLevel;
 ${hashNoise}
 `)
     .replace('#include <color_fragment>', `#include <color_fragment>
+float height = length(vGround) - (1.0 + uSeaLevel);
+float exposed = (1.0 - smoothstep(-0.002, 0.001, height))
+  * smoothstep(uTide - 0.001, uTide + 0.004, height)
+  * smoothstep(0.002, 0.015, -uTide);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.65, 0.39, 0.17), exposed * 0.56);
 float relief = 0.0;
 float detail = 1.0 - smoothstep(0.65, 2.85, length(vViewPosition));
 if (detail > 0.0) {

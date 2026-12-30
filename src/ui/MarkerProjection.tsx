@@ -1,12 +1,15 @@
 import { useFrame } from '@react-three/fiber'
 import { useMemo, type RefObject } from 'react'
 import { Matrix4, Mesh, Quaternion, Ray, Sphere, Vector3 } from 'three'
+import type { ScenePlayback } from '../scene/playback'
 import type { WorldMap } from '../world/types'
 import { markerPositions, type ScreenRect } from './markerLayout'
 import { buildTerrainOcclusion } from './terrainOcclusion'
 import type { MarkerElements } from './WorldMarkers'
 
-export function MarkerProjection({ world, elements }: { world: WorldMap; elements: RefObject<MarkerElements> }) {
+export function MarkerProjection({ world, elements, frame }: {
+  world: WorldMap; elements: RefObject<MarkerElements>; frame: ScenePlayback
+}) {
   const anchors = useMemo(() => world.starts.flatMap(({ tribeId, cellId }) => {
     const cell = world.cells[cellId]
     return cell ? [{ tribeId, point: new Vector3(...cell.direction).multiplyScalar(1 + cell.height + 0.02) }] : []
@@ -38,6 +41,11 @@ export function MarkerProjection({ world, elements }: { world: WorldMap; element
     width: 0,
     height: 0,
     dawn: false,
+    event: null as HTMLElement | null,
+    eventCell: undefined as ScenePlayback['eventCell'],
+    frameVersion: -1,
+    markerPoint: new Vector3(),
+    eventPoint: new Vector3(),
     layoutVersion: -1,
     mesh: null as Mesh | null,
     geometry: null as Mesh['geometry'] | null,
@@ -57,6 +65,8 @@ export function MarkerProjection({ world, elements }: { world: WorldMap; element
     const { viewport, event, layoutVersion } = elements.current
     const { width, height } = size
     const dawn = event?.dataset.dawn === 'true'
+    const eventCell = frame.eventCell
+    const eventChanged = event !== scratch.event || dawn !== scratch.dawn || eventCell !== scratch.eventCell
     const object = scene.getObjectByName('terrain')
     const mesh = object instanceof Mesh ? object : null
     const geometry = mesh?.geometry ?? null
@@ -86,7 +96,7 @@ export function MarkerProjection({ world, elements }: { world: WorldMap; element
     }
 
     const layoutChanged = scratch.width !== width || scratch.height !== height || scratch.layoutVersion !== layoutVersion
-    if (!geometryChanged && !transformChanged && !layoutChanged && scratch.dawn === dawn
+    if (!geometryChanged && !transformChanged && !layoutChanged && !eventChanged && scratch.frameVersion === frame.version
       && scratch.previous.equals(camera.position) && scratch.rotation.equals(camera.quaternion)) return
 
     const near = camera.position.lengthSq() < 2.6 ** 2
@@ -99,6 +109,10 @@ export function MarkerProjection({ world, elements }: { world: WorldMap; element
     scratch.width = width
     scratch.height = height
     scratch.dawn = dawn
+    scratch.event = event
+    scratch.eventCell = eventCell
+    scratch.frameVersion = frame.version
+    water.radius = 1 + frame.seaLevel
     scratch.layoutVersion = layoutVersion
 
     const origin = viewport?.getBoundingClientRect()
@@ -113,7 +127,7 @@ export function MarkerProjection({ world, elements }: { world: WorldMap; element
         }
       })
     }
-    const eventBounds = dawn ? event?.getBoundingClientRect() : undefined
+    const eventBounds = dawn || eventCell !== undefined ? event?.getBoundingClientRect() : undefined
     camera.updateMatrixWorld()
     scratch.localOrigin.copy(camera.position).applyMatrix4(scratch.terrainInverse)
 
@@ -135,7 +149,9 @@ export function MarkerProjection({ world, elements }: { world: WorldMap; element
     }
 
     const active = []
-    for (const { tribeId, point } of anchors) {
+    for (const { tribeId, point: start } of anchors) {
+      const pose = frame.poses.get(tribeId)
+      const point = pose ? scratch.markerPoint.copy(pose.position).addScaledVector(pose.direction, 0.02) : start
       const marker = elements.current.camps.get(tribeId)
       if (!marker) continue
 
@@ -176,9 +192,11 @@ export function MarkerProjection({ world, elements }: { world: WorldMap; element
 
     const line = elements.current.line
     if (line) {
-      const screen = coast && project(coast)
+      const anchor = eventCell ? scratch.eventPoint.set(...eventCell.direction)
+        .multiplyScalar(1 + Math.max(eventCell.height, frame.seaLevel) + 0.012) : dawn ? coast : null
+      const screen = anchor && project(anchor)
       const inside = screen && screen.x >= 0 && screen.x < width && screen.y >= 0 && screen.y < height
-      if (!origin || !eventBounds || !inside || width < 1050 || (coast && isOccluded(coast))) {
+      if (!origin || !eventBounds || !inside || width < 1050 || (anchor && isOccluded(anchor))) {
         line.setAttribute('visibility', 'hidden')
       } else {
         const x = eventBounds.left - origin.left - 12
