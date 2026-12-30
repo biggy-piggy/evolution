@@ -89,6 +89,11 @@ function conditions(value: RecordValue): boolean {
   return finite(value.temperature) && unit(value.rain) && unit(value.snow)
 }
 
+function matchesBlackout(blackout: unknown[], expected: ReadonlySet<unknown>): boolean {
+  return blackout.length === expected.size && new Set(blackout).size === expected.size
+    && blackout.every(tribeId => expected.has(tribeId))
+}
+
 function validateState(state: unknown): asserts state is SimState {
   check(record(state), 'отсутствует состояние партии')
   const { tick, endTick, map, seed, geography, climate, seasonalMap } = state
@@ -168,10 +173,15 @@ function validateState(state: unknown): asserts state is SimState {
       || !list(cities, city => fields(city, entry => tribe(entry.tribeId)
         && optional(entry.home, cell) && oneOf(entry.level, authorities) && integer(entry.forecasts)))) return false
     if (!checked && cities.length === 0) return false
-    if (!uprising && blackout.length > 0) return false
+    const activeCities = cities as Automation['cities']
+    if (uprising && !(at === finalTick && response === 'restored')) {
+      // After the decision, new cities start at advice and departed cities no longer contribute.
+      const delegated = new Set(activeCities.filter(city => city.level !== 'advice').map(city => city.tribeId))
+      if (!matchesBlackout(blackout, delegated)) return false
+    } else if (blackout.length > 0) return false
     const decision = checked ? automationEvents.get(automationCheckTick) : undefined
     if (at === automationCheckTick) {
-      const authority = planetAuthority(cities as Automation['cities'])
+      const authority = planetAuthority(activeCities)
       if (level !== authority || (authority !== undefined) !== (decision !== undefined)) return false
       // The archived frame can share its automation record with the live state.
       if (authority !== undefined && uprising !== rollUprising(authority, randomStream(seed, 'uprising', 0)())) return false
@@ -291,6 +301,10 @@ function validateState(state: unknown): asserts state is SimState {
   check(scripted || automationStateAt(state.automation, tick, communities), 'неверное решение автоматики')
   check(world(map) && map.seaLevel === state.seaLevel
     && optional(geography, world) && optional(seasonalMap, world), 'неверные данные карты')
+  check(optional(map.lockdown, value => fields(value, lockdown => record(state.automation)
+    && Array.isArray(state.automation.blackout) && Array.isArray(lockdown.blackout)
+    && matchesBlackout(lockdown.blackout, new Set(state.automation.blackout)))),
+  'отключения автоматики на карте расходятся с состоянием партии')
 
   const mainFrames = new Set<number>()
   let recordedDecision: unknown

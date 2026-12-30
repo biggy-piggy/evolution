@@ -79,6 +79,65 @@ it.each([
   }
 })
 
+it('отклоняет порчу состава блокады в текущем и архивном состоянии', { timeout: 15_000 }, () => {
+  const state = advance(newGame('9'), 17400)
+  const automation = state.automation!
+  expect(automation.uprising).toBe(true)
+  expect(automation.blackout.length).toBeGreaterThan(0)
+  const emptyBlackout = { ...automation, blackout: [] }
+  expect(() => decode(encode({ ...state, automation: emptyBlackout }))).toThrow(/автоматики/)
+
+  const history = state.history!.map(frame => frame.tick === state.tick ? { ...frame, automation: emptyBlackout } : frame)
+  expect(() => decode(encode({ ...state, history }))).toThrow(/архив/)
+
+  const shared = structuredClone(encode(state))
+  expect(shared.state.history?.at(-1)?.automation).toBe(shared.state.automation)
+  shared.state.automation!.blackout = []
+  expect(() => decode(shared)).toThrow(/автоматики/)
+
+  const duplicate = { ...automation, blackout: [...automation.blackout, automation.blackout[0]] }
+  expect(() => decode(encode({ ...state, automation: duplicate }))).toThrow(/автоматики/)
+
+  const next = advance(state, 1)
+  expect('lockdown' in next.map).toBe(true)
+  const lockdown = { ...next.automation!, blackout: [],
+    cities: next.automation!.cities.map(city => ({ ...city, level: 'advice' as const })) }
+  const map = { ...next.map, lockdown }
+  expect(() => decode(encode({ ...next, map }))).toThrow(/отключения автоматики на карте/)
+})
+
+it('принимает сокращённую блокаду после переселения', { timeout: 15_000 }, () => {
+  const state = advance(newGame('9'), 17400)
+  const before = state.automation!
+  const tribeId = before.blackout[0]
+  const group = state.communities.find(community => community.tribeId === tribeId)!
+  const occupied = new Set(state.communities.map(community => community.home))
+  const home = state.map.cells[group.home].neighbors.find(id => !occupied.has(id) && state.map.cells[id].height > state.seaLevel)!
+  const communities = state.communities.map(community => community === group
+    ? { ...group, home, society: { ...group.society!, home } } : community)
+  const relocated = advance({ ...state, communities }, 1)
+  expect(relocated.events.some(event => event.kind === 'automation-relocated' && event.participants.includes(tribeId))).toBe(true)
+  expect(relocated.automation?.blackout).toEqual(before.blackout.filter(id => id !== tribeId))
+  const snapshot = structuredClone(encode(relocated))
+  expect(decode(snapshot)).toBe(snapshot.state)
+  expect(() => decode(encode({ ...relocated, automation: { ...relocated.automation!, blackout: before.blackout } })))
+    .toThrow(/автоматики/)
+})
+
+it.each([['9', 'ferry'], ['20', 'restored'], ['70', 'isolated']] as const)(
+  'сохраняет блокаду в мире %s до финала %s', { timeout: 15_000 }, (seed, response) => {
+    let state = advance(newGame(seed), 17400)
+    expect(state.automation?.blackout.length).toBeGreaterThan(0)
+    for (const tick of [17400, 17401, 17700, 17999, finalTick]) {
+      state = advance(decode(structuredClone(encode(state))), tick - state.tick)
+    }
+    const finished = decode(structuredClone(encode(state)))
+    expect(finished.automation?.response).toBe(response)
+    if (response === 'restored') expect(finished.automation?.blackout).toEqual([])
+    else expect(finished.automation?.blackout.length).toBeGreaterThan(0)
+  },
+)
+
 it('принимает финал без решения, если к проверке у автоматики нет городов', { timeout: 15_000 }, () => {
   const before = advance(newGame('eyra'), 17399)
   const communities = before.communities.map(group => ({ ...group, population: 0 }))
