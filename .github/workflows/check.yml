@@ -19,6 +19,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm test
+      - run: npm run build -- --base=/
+      - name: Run E2E from /
+        run: npm run test:e2e
       - run: npm run build -- --base=/evolution/
       - name: Check distribution under /evolution/
         shell: bash
@@ -31,6 +34,18 @@ jobs:
           curl --fail --silent --show-error --output /dev/null --retry 30 --retry-connrefused --retry-max-time 30 --max-time 2 "$PLAYTEST_URL"
           kill -0 "$preview_pid"
           npm run test:e2e -- e2e/distribution.spec.ts
-      - run: npm run build -- --base=/
-      - name: Run E2E from /
-        run: npm run test:e2e
+      - name: Upload checked Pages build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'biggy-piggy/evolution'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist/
+          retention-days: 30
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'biggy-piggy/evolution'
+    needs: check
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
