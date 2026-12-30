@@ -25,6 +25,8 @@ export function archiveSnapshot(frame: PlaceFrame, events: Snapshot['events']): 
     communities: frame.communities,
     links: frame.links,
     weather: frame.weather,
+    ...(frame.crises && { crises: frame.crises }),
+    ...(frame.automation && { automation: frame.automation }),
     events: events.filter(event => event.tick <= frame.tick),
   }
 }

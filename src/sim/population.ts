@@ -1,9 +1,9 @@
-import type { TribeId, WorldMap } from '../world/types'
+import type { WorldMap } from '../world/types'
 import { weatherAt } from './climate'
 import type { Chronicle } from './events'
 import type { ClimateView, Skill, Society } from './protocol'
 import { isDry } from './route'
-import type { Cargo } from './societyTrade'
+import type { Cargo, CargoKey } from './societyTrade'
 import type { Settlement } from './settlements'
 
 export interface Development {
@@ -11,7 +11,9 @@ export interface Development {
   readonly populationRemainder: number
   readonly experience: Readonly<Partial<Record<Skill, number>>>
   readonly forageAt: number
-  readonly cargo?: Readonly<Partial<Record<TribeId, Cargo>>>
+  /** Stable counterparty for towns of the same people, even through relocation. */
+  readonly tradeKey?: CargoKey
+  readonly cargo?: Readonly<Partial<Record<CargoKey, Cargo>>>
   readonly fieldUntil?: number
 }
 

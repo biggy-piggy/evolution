@@ -1,9 +1,12 @@
 import type { TribeId, WorldMap } from '../world/types'
+import { accessTo, tradeSuspended, obstructed, type DisruptedMap } from './impact'
+import { capturedCity } from './cityPower'
+import { atWar } from './crisisSite'
 import type { Chronicle } from './events'
 import { foodCapacity } from './population'
 import type { DevelopedSettlement } from './population'
 import type { Connection, Skill } from './protocol'
-import { isDry, route } from './route'
+import { isBlocked, isDry, route } from './route'
 import { canBridge } from './settlements'
 import { nearby, pathTo } from './societyTravel'
 
@@ -19,11 +22,14 @@ interface Passage {
   readonly shallow: boolean
 }
 
+export type CargoKey = TribeId | `${TribeId}:${number}`
+
 export interface Cargo {
   readonly path: readonly number[]
   readonly seaborne: boolean
   readonly arrival: number
   readonly sender: TribeId
+  readonly senderHome?: number
   readonly food: number
   readonly stone: number
 }
@@ -64,7 +70,8 @@ function passage(map: WorldMap, from: DevelopedSettlement, to: DevelopedSettleme
   const destination = shore(map, to.home)
   const departure = left === undefined ? origin.landings : origin.landings.filter(id => id === left)
   const arrivals = right === undefined ? destination.landings : destination.landings.filter(id => id === right)
-  const high = map.seaLevel === tideLimit ? map : { ...map, seaLevel: tideLimit }
+  // Only permanent geography belongs in the cache. Check hazards again on each journey.
+  const high = { ...map, seaLevel: tideLimit, hazards: undefined }
   const dry = departure.length && arrivals.length ? route(high, from.home, to.home, false) : null
   const arrivalPaths = arrivals.map(id => ({ id, path: pathTo(destination.access, id).reverse() }))
   let best: Passage | null = null
@@ -152,19 +159,33 @@ function contact(from: DevelopedSettlement, to: DevelopedSettlement, cellId: num
 
 const transferable: readonly Skill[] = ['tools', 'fire', 'shelter', 'boats', 'farming', 'herding', 'storage', 'engineering']
 
-function withCargo(group: DevelopedSettlement, partner: TribeId, cargo: Cargo | undefined): DevelopedSettlement {
+function sentFromLeft(cargo: Cargo, left: DevelopedSettlement) {
+  return cargo.senderHome === undefined ? cargo.sender === left.tribeId : cargo.senderHome === cargo.path[0]
+}
+
+function withCargo(group: DevelopedSettlement, partner: CargoKey, cargo: Cargo | undefined): DevelopedSettlement {
   return { ...group, development: { ...group.development, cargo: { ...group.development.cargo, [partner]: cargo } } }
 }
 
 function stopShipment(
-  cargo: Cargo, left: DevelopedSettlement, right: DevelopedSettlement, log: Chronicle,
+  key: CargoKey, cargo: Cargo, left: DevelopedSettlement, right: DevelopedSettlement, log: Chronicle, map: DisruptedMap,
 ): [DevelopedSettlement, DevelopedSettlement] {
-  const sender = cargo.sender === left.tribeId ? left : right
+  const sender = sentFromLeft(cargo, left) ? left : right
   const unpacked = { ...sender, food: Math.min(foodCapacity(sender), sender.food + cargo.food),
     development: { ...sender.development, materials: sender.development.materials + cargo.stone } }
-  log.record({ kind: 'trade-loss', participants: [left.tribeId, right.tribeId], cellId: sender.home,
-    title: 'Рейс остановлен', reason: 'Маршрут стал недоступен. Припасы и материалы вернули отправителю.' })
-  return [withCargo(sender === left ? unpacked : left, right.tribeId, undefined), sender === right ? unpacked : right]
+  const participants = [left.tribeId, right.tribeId]
+  const causes = map.disruptions?.filter(c => c.kind === 'war'
+    ? atWar(c, left.tribeId, left.home, right.tribeId, right.home)
+    : c.cells.some(id => cargo.path.includes(id))).map(c => c.impactId ?? c.eventId) ?? []
+  if (map.lockdown?.eventId && [left, right].some(group => capturedCity(map.lockdown, group.tribeId, group.home))) {
+    causes.push(map.lockdown.eventId)
+  }
+  const trade = { homes: [left.home, right.home], sender: sender === left ? 0 : 1 } as const
+  const loss = { kind: 'trade-loss', participants, cellId: sender.home, trade,
+    title: 'Рейс остановлен', reason: 'Маршрут стал недоступен. Припасы и материалы вернули отправителю.' }
+  if (causes.length) log.occur(loss, causes)
+  else log.record(loss)
+  return [withCargo(sender === left ? unpacked : left, key, undefined), sender === right ? unpacked : right]
 }
 
 function routeOpen(link: Connection, map: WorldMap, land: WorldMap): boolean {
@@ -177,14 +198,14 @@ function routeOpen(link: Connection, map: WorldMap, land: WorldMap): boolean {
 }
 
 function exchange(
-  link: Connection, left: DevelopedSettlement, right: DevelopedSettlement, tick: number, log: Chronicle,
+  link: Connection, key: CargoKey, left: DevelopedSettlement, right: DevelopedSettlement, tick: number, log: Chronicle,
 ): [Connection, DevelopedSettlement, DevelopedSettlement] {
-  const seaborne = link.mode === 'ferry'
+  const seaborne = link.mode === 'ferry' || !!link.ferryActive
   const participants = [left.tribeId, right.tribeId]
-  const cargo = left.development.cargo?.[right.tribeId]
+  const cargo = left.development.cargo?.[key]
   if (cargo) {
     if (tick < cargo.arrival) return [link, left, right]
-    const receiver = cargo.sender === left.tribeId ? right : left
+    const receiver = sentFromLeft(cargo, left) ? right : left
     const sender = receiver === right ? left : right
     const landing = receiver === right ? link.span.at(-1) : link.span[0]
     const arrived = {
@@ -193,15 +214,25 @@ function exchange(
       trust: receiver.trust.includes(sender.tribeId) ? receiver.trust : [...receiver.trust, sender.tribeId],
     }
     const acknowledged = { ...sender, trust: sender.trust.includes(receiver.tribeId) ? sender.trust : [...sender.trust, receiver.tribeId] }
-    log.record({ kind: cargo.seaborne ? 'trade' : 'land-trade', participants, cellId: landing ?? arrived.home,
+    const trade = { homes: [left.home, right.home], sender: sender === left ? 0 : 1 } as const
+    log.record({ kind: cargo.seaborne ? 'trade' : 'land-trade', participants, cellId: landing ?? arrived.home, trade,
       title: cargo.seaborne ? 'Груз на другом берегу' : 'Обмен по суше',
       reason: cargo.seaborne ? 'После рейса между причалами припасы и материалы поступили соседям.'
         : 'Караван прошёл весь путь и передал припасы и материалы соседям.' }, ['build-port', 'learn-boats', 'crossing'])
     const received = contact(sender, arrived, arrived.home, log)
     const returned = contact(receiver, acknowledged, acknowledged.home, log)
+    if (cargo.seaborne && link.mode === 'ferry' && link.trips === 2) {
+      const firstTrade = log.events.find(event => event.kind === 'trade'
+        && event.participants[0] === left.tribeId && event.participants[1] === right.tribeId
+        && (event.trade ? event.trade.homes[0] === left.home && event.trade.homes[1] === right.home
+          : event.cellId === link.span[0] || event.cellId === link.span.at(-1)))
+      log.occur({ kind: 'joint-trade', participants, trade, cellId: landing ?? arrived.home,
+        title: 'Третий рейс между берегами', reason: 'Лодки снова доставили припасы и материалы. Оба берега готовы к общему делу.',
+      }, firstTrade ? [firstTrade.id] : [])
+    }
     const completed = (group: DevelopedSettlement) => ({ ...group, society: { ...group.society, trips: group.society.trips + 1 } })
     return [{ ...link, trips: link.trips + 1 },
-      withCargo(completed(receiver === left ? received : returned), right.tribeId, undefined),
+      withCargo(completed(receiver === left ? received : returned), key, undefined),
       completed(receiver === right ? received : returned)]
   }
   if (tick % 120 !== 0 || (seaborne && (left.society.port !== link.span[0] || right.society.port !== link.span.at(-1)))) {
@@ -216,10 +247,11 @@ function exchange(
   const landSteps = link.path.length - 1 - waterSteps
   const duration = waterSteps * 12 + landSteps * (link.mode === 'trail' ? 22 : 9)
   const food = Math.min(3.5, (sender.food - sender.population) * 0.35)
-  const shipment = { path: link.path, seaborne, arrival: tick + Math.max(12, duration), sender: sender.tribeId, food, stone: 2 }
+  const shipment = { path: link.path, seaborne, arrival: tick + Math.max(12, duration),
+    sender: sender.tribeId, senderHome: sender.home, food, stone: 2 }
   const provisioned = { ...sender, food: sender.food - food - 0.6,
     development: { ...sender.development, materials: sender.development.materials - shipment.stone } }
-  return [link, withCargo(sender === left ? provisioned : left, right.tribeId, shipment), sender === right ? provisioned : right]
+  return [link, withCargo(sender === left ? provisioned : left, key, shipment), sender === right ? provisioned : right]
 }
 
 function buildBridge(
@@ -232,7 +264,8 @@ function buildBridge(
   if (!left.society.skills.includes('transport') || !right.society.skills.includes('transport')
     || link.span.some(id => occupied.has(id))) return [link, left, right]
   const length = link.span.length - 1
-  const cost = 16 + length * 2
+  const inspired = left.mood === 'Воодушевление' || right.mood === 'Воодушевление'
+  const cost = (inspired ? 12 : 16) + length * 2
   if (length < 2 || length > maxBridgeEdges || left.development.materials < cost || right.development.materials < cost
     || link.span.slice(1, -1).some(id => map.cells[id].height <= bridgeDepth || isDry(map, id))) return [link, left, right]
   log.record({ kind: 'bridge', participants: [left.tribeId, right.tribeId], cellId: link.span[Math.floor(length / 2)],
@@ -243,6 +276,8 @@ function buildBridge(
 }
 
 function landRoute(map: WorldMap, a: DevelopedSettlement, b: DevelopedSettlement): Connection | undefined {
+  // Residents can evacuate an unsafe origin. Caravans need two operational endpoints.
+  if (isBlocked(map, a.home) || isBlocked(map, b.home)) return undefined
   const path = route(map, a.home, b.home, false)
   if (!path || path.length > 52 || path.length < 2) return undefined
   return { from: a.tribeId, to: b.tribeId, path, mode: 'trail', span: [], trips: 0 }
@@ -263,7 +298,7 @@ function preparePassages(groups: readonly DevelopedSettlement[], map: WorldMap, 
 }
 
 export function connect(
-  groups: DevelopedSettlement[], previous: readonly Connection[], map: WorldMap, forecast: WorldMap, tick: number, log: Chronicle,
+  groups: DevelopedSettlement[], previous: readonly Connection[], map: DisruptedMap, forecast: WorldMap, tick: number, log: Chronicle,
 ): readonly Connection[] {
   if (tick < firstPlanningTick) {
     preparePassages(groups, map, tick)
@@ -272,14 +307,23 @@ export function connect(
   const links: Connection[] = []
   const occupied = new Set(previous.filter(link => link.mode === 'bridge').flatMap(link => link.span))
   const planning = tick % 180 === 0 || tick === firstPlanningTick
-  const pairs: { i: number; j: number; saved?: Connection; passage?: Passage | null }[] = []
+  // The left settlement holds the cargo for the route, even on a return trip.
+  // Preserve single-town keys and disambiguate different homes of one people.
+  for (const [index, town] of groups.entries()) {
+    if (town.development.tradeKey || !groups.some(g => g !== town && g.tribeId === town.tribeId)) continue
+    groups[index] = { ...town, development: { ...town.development, tradeKey: `${town.tribeId}:${town.home}` } }
+  }
+  const pairs: { i: number; j: number; key: CargoKey; saved?: Connection; passage?: Passage | null }[] = []
   for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++) {
     const a = groups[i]
     const b = groups[j]
     if (a.population === 0 || b.population === 0 || a.home === b.home) continue
     const saved = previous.find(link => link.from === a.tribeId && link.to === b.tribeId
       && link.path[0] === a.home && link.path.at(-1) === b.home)
-    if (saved || planning || a.development.cargo?.[b.tribeId]) pairs.push({ i, j, saved, passage: planning && !saved?.span.length ? passage(map, a, b) : undefined })
+    const legacy = a.development.cargo?.[b.tribeId]
+    const key = legacy?.path.at(-1) === b.home ? b.tribeId : b.development.tradeKey ?? b.tribeId
+    if (saved || planning || a.development.cargo?.[key]) pairs.push({ i, j, key, saved,
+      passage: planning && !saved?.span.length ? passage(map, a, b) : undefined })
   }
   // Retain operating docks first. New pairs compete for a shore by accessibility and foundation depth.
   pairs.sort((a, b) => Number(!!b.saved?.span.length) - Number(!!a.saved?.span.length)
@@ -287,17 +331,48 @@ export function connect(
     || Number(!!b.passage?.shallow) - Number(!!a.passage?.shallow)
     || (a.passage?.score ?? Infinity) - (b.passage?.score ?? Infinity))
   const booked = new Set<TribeId>()
-  for (const { i, j, saved, passage: candidate } of pairs) {
+  for (const { i, j, key, saved, passage: candidate } of pairs) {
     let left = groups[i]
     let right = groups[j]
-    const cargo = left.development.cargo?.[right.tribeId]
+    const cargo = left.development.cargo?.[key]
+    const onDetour = !!(cargo && saved?.detour && sameCells(cargo.path, saved.detour))
+    const current = saved && accessTo(map, saved, forecast, onDetour)
+    const blocked = current?.closed && !current.ferryActive && !current.detour
+    const path = current?.detour ?? current?.path
     // An existing trip follows current conditions. Forecasts still protect new departures.
-    const active = cargo && saved && sameCells(cargo.path, saved.path)
-      && (saved.mode !== 'ferry' || cargo.seaborne) && routeOpen(saved, map, map)
+    const active = cargo && current && path && !blocked && sameCells(cargo.path, path)
+      && (cargo.seaborne
+        ? current.span.length > 0 && sameCells(current.span, crossingSpan(map, current.path) ?? [])
+        : !current.ferryActive && current.mode !== 'ferry' && (onDetour || routeOpen(current, map, map)))
     const stopped = cargo && !active
-    if (stopped) [left, right] = stopShipment(cargo, left, right, log)
-    const viable = saved && (active || routeOpen(saved, map, forecast))
-    let link = viable ? saved : undefined
+    if (stopped) [left, right] = stopShipment(key, cargo, left, right, log, map)
+    if (current?.detour) {
+      const { detour, ...road } = current
+      const trail: Connection = { ...road, mode: 'trail', path: detour }
+      const [trip, sender, neighbor] = stopped ? [trail, left, right] as const : exchange(trail, key, left, right, tick, log)
+      groups[i] = sender
+      groups[j] = neighbor
+      const keepTrail = road.closed || sender.development.cargo?.[key]
+      links.push({ ...(keepTrail ? current : road), trips: trip.trips })
+      continue
+    }
+    const embargo = tradeSuspended(map, left.tribeId, left.home, right.tribeId, right.home)
+    if (embargo || blocked) {
+      groups[i] = left
+      groups[j] = right
+      if (current) {
+        if (current.span.length) {
+          booked.add(left.tribeId)
+          booked.add(right.tribeId)
+        }
+        const bypass = !embargo && current.mode === 'trail' && obstructed(map, current)
+          ? landRoute(forecast, left, right) : undefined
+        links.push(bypass ?? current)
+      }
+      continue
+    }
+    const viable = current && (active || routeOpen(current, map, forecast))
+    let link = viable ? current : undefined
     const preferred = candidate ?? (saved?.mode === 'ferry' && !viable ? passage(map, left, right) : undefined)
     if (!link || (planning && preferred && !link.span.length)) {
       if (preferred && !booked.has(left.tribeId) && !booked.has(right.tribeId)
@@ -313,12 +388,14 @@ export function connect(
             link = { from: left.tribeId, to: right.tribeId, path: preferred.path, span, trips: 0, mode: span.length ? 'ferry' : 'trail' }
           }
           if (!span.length) log.record({ kind: 'crossing', participants: [left.tribeId, right.tribeId],
+            homes: [left.home, right.home],
             cellId: preferred.span[Math.floor(preferred.span.length / 2)], title: 'Открытый перешеек',
             reason: 'Море отступило. Обнажившееся мелководье стало тропой между поселениями.' })
         }
       }
       if (!link && (planning || saved)) link = landRoute(forecast, left, right)
     }
+    if (link && obstructed(map, link)) link = landRoute(forecast, left, right)
     if (!link) {
       groups[i] = left
       groups[j] = right
@@ -342,7 +419,9 @@ export function connect(
     }
     const [built, first, second] = buildBridge(link, left, right, map, tick, occupied, log)
     if (built.mode === 'bridge') for (const id of built.span) occupied.add(id)
-    const [traveled, sender, neighbor] = stopped ? [built, first, second] as const : exchange(built, first, second, tick, log)
+    const accessible = accessTo(map, built)
+    const [traveled, sender, neighbor] = stopped || (accessible.closed && !accessible.ferryActive)
+      ? [accessible, first, second] as const : exchange(accessible, key, first, second, tick, log)
     groups[i] = sender
     groups[j] = neighbor
     links.push(traveled)

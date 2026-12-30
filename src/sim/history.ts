@@ -11,6 +11,7 @@ export function describeCommunity(group: Community): Community {
   return {
     tribeId, cellId, nextCellId, progress, trail, route, boats, population, food, mood, goal, reason,
     ...(society && { society }),
+    ...(group.memory && { memory: group.memory }),
   }
 }
 
@@ -26,6 +27,11 @@ export function buildingsAt(group: Community, cellId: number): Building[] {
 
 function changedPlace(previous: SimState, next: SimState): boolean {
   if (next.events.length !== previous.events.length || next.links?.length !== previous.links?.length) return true
+  if (next.automation?.response !== previous.automation?.response
+    || next.automation?.checked !== previous.automation?.checked
+    || (next.crises?.length ?? 0) !== (previous.crises?.length ?? 0)
+    || next.crises?.some((crisis, i) => crisis.phase !== previous.crises?.[i]?.phase
+      || crisis.eventId !== previous.crises?.[i]?.eventId)) return true
   const changedShore = (id: number) => {
     const height = next.map.cells[id].height
     return (height > previous.seaLevel) !== (height > next.seaLevel)
@@ -43,6 +49,9 @@ function changedPlace(previous: SimState, next: SimState): boolean {
   for (const [index, link] of (next.links ?? []).entries()) {
     const earlier = previous.links?.[index]
     if (earlier?.mode !== link.mode || earlier.from !== link.from || earlier.to !== link.to) return true
+    if (earlier.closed !== link.closed || earlier.ferryActive !== link.ferryActive) return true
+    if (earlier.detour !== link.detour && (earlier.detour?.length !== link.detour?.length
+      || link.detour?.some((id, i) => id !== earlier.detour?.[i]))) return true
     if (earlier.path !== link.path && (earlier.path.length !== link.path.length
       || link.path.some((id, i) => id !== earlier.path[i]))) return true
     if (tide && (link.path.some(changedShore) || link.span.some(changedShore))) return true
@@ -54,10 +63,13 @@ function changedPlace(previous: SimState, next: SimState): boolean {
 export function remember(next: SimState, previous?: SimState): SimState {
   if (!next.weather) return next
   const { tick, seaLevel, weather, links, history = [] } = next
-  const milestone = !previous || tick % 3000 === 0 || tick === 7500 || changedPlace(previous, next)
+  const milestone = !previous || tick % 3000 === 0 || tick === 7500 || tick === 17400 || tick === 17700
+    || changedPlace(previous, next)
   if (!milestone && !shorelineChanged(next.geography ?? next.map, previous.seaLevel, seaLevel)) return next
   const frame: PlaceFrame = {
     tick, seaLevel, weather, links: links ?? [],
+    ...(next.crises && { crises: next.crises }),
+    ...(next.automation && { automation: next.automation }),
     events: next.events.slice(previous?.events.length ?? 0).map(event => event.id),
     communities: next.communities.map(describeCommunity),
   }
@@ -92,18 +104,20 @@ export function historyAt(state: HistorySource, cellId: number) {
   if (!cell) return []
   const events = new Map(state.events.map(event => [event.id, event]))
   return framesAt(state, cell.height).map(frame => {
-    const link = frame.links.find(link => link.path.includes(cellId) || link.span.includes(cellId))
-    const path = link?.path ?? frame.communities.find(group => group.trail.includes(cellId))?.trail ?? []
+    const link = frame.links.find(link => link.path.includes(cellId) || link.span.includes(cellId)
+      || link.detour?.includes(cellId))
+    const bypass = link?.detour?.includes(cellId) && !link.path.includes(cellId) ? link.detour : undefined
+    const path = bypass ?? link?.path ?? frame.communities.find(group => group.trail.includes(cellId))?.trail ?? []
     const eventId = frame.events.find(id => events.get(id)?.cellId === cellId) ?? frame.events.find(id => {
       const event = events.get(id)
       return link && event?.participants.length === 2
         && event.participants.includes(link.from) && event.participants.includes(link.to)
-        && (link.path.includes(event.cellId) || link.span.includes(event.cellId))
+        && (link.path.includes(event.cellId) || link.span.includes(event.cellId) || link.detour?.includes(event.cellId))
     })
     return {
       tick: frame.tick, cellId, eventId, seaLevel: frame.seaLevel, dry: cell.height > frame.seaLevel, path,
       buildings: frame.communities.flatMap(group => buildingsAt(group, cellId)),
-      connection: link?.mode,
+      connection: bypass ? 'trail' as const : link?.mode,
     }
   })
 }

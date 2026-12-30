@@ -1,6 +1,8 @@
 import { DataTexture, LinearFilter, RepeatWrapping } from 'three'
-import type { ClimateView, Snapshot, Weather } from '../sim/protocol'
-import type { Cell, WorldMap } from '../world/types'
+import { capturedCity, capturedRoute } from '../sim/cityPower'
+import { crisisBlackout } from '../sim/crisisSite'
+import type { ClimateView, Connection, Snapshot, Society, Weather } from '../sim/protocol'
+import type { Cell, TribeId, WorldMap } from '../world/types'
 import type { Placement } from './inhabitants'
 import { clamp, dot, mix, smooth, unit, type Terrain, type Vec3 } from './terrain'
 
@@ -143,10 +145,24 @@ export function clearSettlementPlants(items: readonly Placement[], clearings: re
   return kept.length === items.length ? items : kept
 }
 
+export function cityBlackout(snapshot: Snapshot, tribeId: TribeId, home: number, port?: number) {
+  return capturedCity(snapshot.automation, tribeId, home) || crisisBlackout(snapshot.crises, tribeId, home, port)
+}
+
+export function routeBlackout(snapshot: Snapshot, link: Connection) {
+  return capturedRoute(snapshot.automation, link) || crisisBlackout(snapshot.crises, link.from, link.path[0], link.span[0])
+    || crisisBlackout(snapshot.crises, link.to, link.path.at(-1)!, link.span.at(-1))
+}
+
+function generatesPower(society?: Society) {
+  return society && (society.nuclear === 'operating'
+    || society.buildings.includes('plant')
+    || (society.buildings.includes('dam') && society.skills.includes('power')))
+}
+
 export function hasElectricity(snapshot: Snapshot) {
-  return snapshot.events.some(event => event.kind === 'build-plant' || event.kind === 'build-dam')
-    || snapshot.communities.some(({ society }) => society?.buildings.includes('plant')
-      || (society?.buildings.includes('dam') && society.skills.includes('power')))
+  return snapshot.communities.some(({ society }) => generatesPower(society))
+    || snapshot.events.some(event => event.kind === 'build-dam' || event.kind === 'build-plant')
 }
 
 export const eveningLightSlots = 12
@@ -154,7 +170,8 @@ export const eveningLightSlots = 12
 export function eveningSources(world: WorldMap, snapshot: Snapshot, sample: Terrain['sample']) {
   if (!snapshot.weather || !hasElectricity(snapshot)) return []
   const sources = new Map<number, { direction: Vec3; intensity: number }>()
-  const powered = new Set<Snapshot['communities'][number]['tribeId']>()
+  const powered = new Set<string>()
+  const address = (tribeId: TribeId, home: number) => `${tribeId}/${home}`
   function add(id: number, intensity: number, toward?: number) {
     const cell = world.cells[id]
     if (!cell) return
@@ -183,19 +200,21 @@ export function eveningSources(world: WorldMap, snapshot: Snapshot, sample: Terr
   }
 
   for (const { tribeId, society, population } of snapshot.communities) {
-    if (!society || society.mergedInto || population <= 0) continue
+    if (!society || society.mergedInto || population <= 0 || cityBlackout(snapshot, tribeId, society.home, society.port)) continue
     const { buildings, home, port } = society
     if (!buildings.includes('town') && !buildings.includes('city') && !buildings.includes('plant')) continue
     // Nearby towns can share the evening, with the brightest wash at powered sites.
-    const connected = buildings.includes('plant') || (buildings.includes('dam') && society.skills.includes('power'))
-    if (connected) powered.add(tribeId)
+    const connected = generatesPower(society)
+    if (connected) powered.add(address(tribeId, home))
     const power = connected ? (buildings.includes('city') ? 1 : 0.74) : 0.24
     add(home, -power)
     if (port !== undefined && buildings.includes('port')) add(port, power * 0.88)
   }
 
-  for (const { from, to, mode, span } of snapshot.links ?? []) {
-    if (mode !== 'bridge' || span.length < 2 || !(powered.has(from) || powered.has(to))) continue
+  for (const link of snapshot.links ?? []) {
+    const { from, to, mode, span, path } = link
+    if (mode !== 'bridge' || span.length < 2 || routeBlackout(snapshot, link)) continue
+    if (!powered.has(address(from, path[0])) && !powered.has(address(to, path.at(-1)!))) continue
     add(span[0], 0.93, span[1])
     add(span[span.length - 1], 0.93, span[span.length - 2])
   }

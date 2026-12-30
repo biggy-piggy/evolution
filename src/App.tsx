@@ -195,10 +195,10 @@ export default function App() {
     }
   }, [browsingHistory, historicalSnapshot, history])
 
-  function openHistory(place: HistoryPlace, trigger: HTMLButtonElement) {
+  function openHistory(place: HistoryPlace, trigger: HTMLButtonElement, requestedTick?: number) {
     const current = session.getState()
     if (!current.snapshot?.history?.length || (current.status !== 'ready' && current.status !== 'finished')) return
-    const tick = place.event?.tick ?? current.world?.playback.current.tick ?? current.snapshot.tick
+    const tick = requestedTick ?? place.event?.tick ?? current.world?.playback.current.tick ?? current.snapshot.tick
     historyTrigger.current = trigger
     historyActive.current = true
     setHistory({ place, tick })
@@ -277,6 +277,7 @@ export default function App() {
               history={browsingHistory && history && historyFrame && historyFrames ? {
                 place: history.place, frame: historyFrame, frames: historyFrames, close: closeHistory,
                 select: tick => setHistory(current => current && { ...current, tick }),
+                navigate: (place, tick) => setHistory({ place, tick }),
               } : undefined}
               onRestart={() => restart(options)} onAlternate={alternateOutcome}
             />

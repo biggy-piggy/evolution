@@ -1,5 +1,9 @@
 import type { WorldMap } from '../world/types'
 
+export function isBlocked(map: WorldMap & { hazards?: ReadonlySet<number> }, id: number): boolean {
+  return map.hazards?.has(id) ?? false
+}
+
 export function isDry(map: WorldMap, id: number): boolean {
   return map.cells[id].height > map.seaLevel
 }
@@ -18,7 +22,7 @@ function shortestPath(map: WorldMap, from: number, to: number, passable: (id: nu
     }
 
     for (const next of map.cells[id].neighbors) {
-      if (previous[next] !== -1 || !passable(next)) continue
+      if (previous[next] !== -1 || isBlocked(map, next) || !passable(next)) continue
       previous[next] = id
       queue.push(next)
     }

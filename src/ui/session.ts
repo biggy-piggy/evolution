@@ -134,7 +134,11 @@ export function createSession(
       if (reply.recordCoast && weather) {
         // Never keep a reference to the entire snapshot and its accumulated history.
         const { tick, seaLevel, communities, links = [] } = snapshot
-        observations.push({ tick, seaLevel, communities, links, weather, events: [] })
+        observations.push({
+          tick, seaLevel, communities, links, weather, events: [],
+          ...(snapshot.crises && { crises: snapshot.crises }),
+          ...(snapshot.automation && { automation: snapshot.automation }),
+        })
       }
       snapshot = {
         ...snapshot,

@@ -82,7 +82,8 @@ function SceneContent({ world, markers, playback, historyPlayback, historyPlace 
 
   return (
     <>
-      <Camera world={world} frame={frame} historyCell={historyPlace?.cellId} historyFraming={historyPlace?.framing} />
+      <Camera world={world} frame={frame} livePlayback={playback}
+        historyCell={historyPlace?.cellId} historyFraming={historyPlace?.framing} />
       <Planet world={world} terrain={terrain} frame={frame} />
       {historyPlace && <HistoryRoutes frame={frame} place={historyPlace} />}
       <MarkerProjection world={world} elements={markers} frame={frame} />

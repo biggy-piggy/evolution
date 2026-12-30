@@ -4,6 +4,7 @@ import type { Chronicle } from './events'
 import type { Community } from './protocol'
 import type { Development } from './population'
 import { isDry, route, waterRoute } from './route'
+import { offersShelter, trustBetween } from './society'
 
 const walkTicks = 31
 export const shoreForecastTicks = walkTicks + Math.ceil(walkTicks / 2)
@@ -228,7 +229,7 @@ function meet(group: Settlement, host: Settlement, groups: Settlement[], map: Wo
   const participants = [group.tribeId, host.tribeId]
   if (host.cellId === group.cellId && group.stone > 0 && host.food - balance.exchangeFood >= host.population * balance.homeReserve) {
     log.record({
-      kind: 'exchange', participants, cellId: group.cellId, title: 'Рыба за камень',
+      kind: 'exchange', participants, homes: [group.home, host.home], cellId: group.cellId, title: 'Рыба за камень',
       reason: `${tribes[host.tribeId].name} сохранили собственный запас и обменяли рыбу на наконечники.`,
     }, ['drought', 'crossing'])
     groups[groups.indexOf(host)] = { ...host, food: host.food - balance.exchangeFood, trust: [...host.trust, group.tribeId] }
@@ -241,7 +242,7 @@ function meet(group: Settlement, host: Settlement, groups: Settlement[], map: Wo
   }
 
   log.record({
-    kind: 'refusal', participants, cellId: group.cellId, title: 'Запас на свои нужды',
+    kind: 'refusal', participants, homes: [group.home, host.home], cellId: group.cellId, title: 'Запас на свои нужды',
     reason: `${tribes[host.tribeId].name} берегут пищу для собственной общины.`,
   }, ['drought', 'crossing'])
   for (const alternate of availableHosts(group, groups, map, host.tribeId)) {
@@ -301,8 +302,9 @@ function protectFromWater(group: Settlement, map: WorldMap, forecast: WorldMap, 
 
 function prepareRescue(guest: Settlement, host: Settlement, groups: Settlement[], map: WorldMap): void {
   const supplies = balance.boatSupplies + balance.reliefRations
-  if (!host.trust.includes(guest.tribeId) || host.port === undefined
-    || host.food - supplies < host.population * balance.homeReserve
+  const surplus = host.food - host.population * balance.homeReserve
+  const hospitality = host.memory?.beliefs.some(belief => belief.hospitality) ?? false
+  if (surplus < supplies || !offersShelter(surplus, trustBetween(host, guest), hospitality) || host.port === undefined
     || (host.task !== 'camp' && host.task !== 'settled')) return
   const path = route(map, host.cellId, host.port, false)
   if (!path) return
@@ -337,6 +339,7 @@ function finishRescue(host: Settlement, guest: Settlement, groups: Settlement[],
   const reason = 'Лодки доставили общину к огням на сухом берегу. Рыбаки пришли на помощь после обмена.'
   log.record({
     kind: 'rescue', participants: [guest.tribeId, host.tribeId], cellId: host.cellId,
+    homes: [guest.home, host.home],
     title: 'Спасение на воде', reason,
   }, ['exchange', 'flood', 'retreat', 'lights'])
   const rescued = { ...guest, boats: false, food: Math.min(balance.maxFood, guest.food + balance.reliefRations) }
