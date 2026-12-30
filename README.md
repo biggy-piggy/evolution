@@ -152,4 +152,4 @@ FULL_PERF=1 PLAYTEST_URL=http://127.0.0.1:4173/ npm run test:e2e -- e2e/performa
 
 ## Публикация
 
-GitHub Pages обновляется после успешных проверок push в `main` репозитория `biggy-piggy/evolution`. В том же запуске публикуется проверенный `dist/` с базой `/evolution/`. Перед публикацией GitHub Actions сверяет SHA сборки с текущим `main` и пропускает устаревшие сборки. Артефакт хранится 30 дней. Для pull request действуют те же проверки.
+GitHub Pages обновляется после успешных проверок push в `main` репозитория `biggy-piggy/evolution`. В том же запуске публикуется проверенный `dist/` с базой `/evolution/`. Перед публикацией GitHub Actions сверяет SHA сборки с текущим `main` и пропускает устаревшие сборки. Артефакт хранится 30 дней. При push и pull request проверяется поставка под `/` и `/evolution/`, а полный набор с модульными тестами и E2E запускается вручную через **Actions → Check → Run workflow**.
