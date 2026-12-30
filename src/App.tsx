@@ -4,6 +4,8 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -12,7 +14,10 @@ import {
   type ReactNode,
 } from 'react'
 import { canRender } from './graphics'
+import { framesAt } from './sim/history'
+import type { PlaceFrame, Snapshot } from './sim/protocol'
 import { yearsLeft } from './sim/time'
+import { archiveSnapshot, historyTime, type HistoryPlace, type HistorySelection } from './ui/historyView'
 import { Logo, OrbitHud } from './ui/OrbitHud'
 import { createSession, readSession, sessionUrl, type SessionOptions } from './ui/session'
 import { crossingStart, PlaybackControls } from './ui/Timeline'
@@ -68,11 +73,15 @@ export default function App() {
   const [attempt, setAttempt] = useState(0)
   const [copied, setCopied] = useState<string>()
   const copyRevision = useRef(0)
+  const [history, setHistory] = useState<HistorySelection | null>(null)
+  const historyActive = useRef(false)
+  const historyPlayback = useRef<Snapshot | null>(null)
+  const historyTrigger = useRef<HTMLButtonElement | null>(null)
   const markers = useRef<MarkerElements>({ viewport: null, camps: new Map(), stems: new Map(), line: null, event: null, layoutVersion: 0 })
   const selected = useView(state => state.selected)
 
   const updateVisibility = useCallback(() => {
-    session.setHidden(document.hidden || graphicsBlocked.current)
+    session.setHidden(document.hidden || graphicsBlocked.current || historyActive.current)
   }, [session])
 
   const updateGraphics = useCallback((next: GraphicsStatus) => {
@@ -84,6 +93,9 @@ export default function App() {
   const restart = useCallback((next: SessionOptions) => {
     copyRevision.current += 1
     setCopied(undefined)
+    historyActive.current = false
+    historyTrigger.current = null
+    setHistory(null)
     returnToOrbit()
     session.start(next, document.hidden || graphicsBlocked.current)
   }, [session])
@@ -160,12 +172,54 @@ export default function App() {
     markers.current.layoutVersion += 1
   }, [])
 
+  const historyHeight = status !== 'error' && history ? world?.map.cells[history.place.cellId]?.height : undefined
+  const historyFrames = useMemo(() =>
+    snapshot && typeof historyHeight === 'number' ? framesAt(snapshot, historyHeight) : undefined,
+  [snapshot, historyHeight])
+  const historyFrame = history && historyFrames?.reduce<PlaceFrame | undefined>((latest, frame) =>
+    frame.tick <= history.tick ? frame : latest, undefined)
+  const liveEvents = snapshot?.events
+  const historicalSnapshot = useMemo(() =>
+    historyFrame && liveEvents ? archiveSnapshot(historyFrame, liveEvents) : null,
+  [historyFrame, liveEvents])
+  const browsingHistory = Boolean(history && historyFrame && status !== 'error')
+
+  useLayoutEffect(() => {
+    historyPlayback.current = browsingHistory ? historicalSnapshot : null
+    markers.current.layoutVersion += 1
+    if (!history && historyTrigger.current) {
+      const trigger = historyTrigger.current
+      if (trigger.isConnected) trigger.focus()
+      else markers.current.viewport?.querySelector<HTMLElement>('[aria-label="Мир и события"]')?.focus()
+      historyTrigger.current = null
+    }
+  }, [browsingHistory, historicalSnapshot, history])
+
+  function openHistory(place: HistoryPlace, trigger: HTMLButtonElement) {
+    const current = session.getState()
+    if (!current.snapshot?.history?.length || (current.status !== 'ready' && current.status !== 'finished')) return
+    const tick = place.event?.tick ?? current.world?.playback.current.tick ?? current.snapshot.tick
+    historyTrigger.current = trigger
+    historyActive.current = true
+    setHistory({ place, tick })
+    updateVisibility()
+  }
+
+  function closeHistory() {
+    historyActive.current = false
+    setHistory(null)
+    updateVisibility()
+  }
+
   const showScene = Scene && world && (graphics === 'ready' || graphics === 'lost')
   const loading = status === 'loading' || graphics === 'checking' || !Scene
-  const year = yearsLeft(snapshot?.tick ?? (stock === null ? 0 : crossingStart))
+  const year = yearsLeft((browsingHistory ? historicalSnapshot?.tick : snapshot?.tick) ?? (stock === null ? 0 : crossingStart))
 
   return (
-    <main className={styles.app} ref={viewportRef} data-focused={selected !== null} data-crossing={stock !== null}>
+    <main className={styles.app} ref={viewportRef} data-focused={selected !== null || browsingHistory}
+      data-crossing={stock !== null} data-history={browsingHistory} data-finished={status === 'finished'} onKeyDown={event => {
+        if (browsingHistory && !event.defaultPrevented && event.key === 'Escape') closeHistory()
+      }}>
       <div className={styles.dawn} aria-hidden="true" />
       <header className={styles.header}>
         <div className={styles.identity} data-marker-obstacle>
@@ -191,8 +245,9 @@ export default function App() {
         tick={snapshot?.tick}
         speed={speed}
         paused={paused}
-        available={status === 'ready' && graphics === 'ready' && Boolean(Scene)}
+        available={!browsingHistory && status === 'ready' && graphics === 'ready' && Boolean(Scene)}
         finished={status === 'finished'}
+        historicalTime={browsingHistory && historyFrame ? historyTime(historyFrame.tick) : undefined}
         onToggle={session.togglePause}
         onSpeed={session.setSpeed}
         onRestart={() => restart(options)}
@@ -202,7 +257,9 @@ export default function App() {
       {showScene && (
         <GraphicsBoundary key={attempt} onError={() => updateGraphics('unavailable')}>
           <div className={styles.scene} data-lost={graphics === 'lost'}>
-            <Scene world={world.map} playback={world.playback} markers={markers} onContextChange={onContextChange} />
+            <Scene world={world.map} playback={world.playback} historyPlayback={historyPlayback}
+              historyPlace={browsingHistory ? history?.place : undefined}
+              markers={markers} onContextChange={onContextChange} />
           </div>
         </GraphicsBoundary>
       )}
@@ -210,10 +267,17 @@ export default function App() {
       {showScene && status !== 'error' && snapshot && (
         <div className={styles.hud} data-lost={graphics === 'lost'}>
           <Fragment key={world.id}>
-            <MapMarkers world={world.map} elements={markers} selected={selected} />
+            <div className={styles.markerLayer} inert={browsingHistory}>
+              <MapMarkers world={world.map} elements={markers} selected={browsingHistory ? null : selected} />
+            </div>
             <OrbitHud
               world={world.map} snapshot={snapshot} stock={stock} selected={selected} finished={status === 'finished'}
               eventRef={eventRef} resetSeed={() => changeSession(originalWorld)}
+              onOpenHistory={openHistory}
+              history={browsingHistory && history && historyFrame && historyFrames ? {
+                place: history.place, frame: historyFrame, frames: historyFrames, close: closeHistory,
+                select: tick => setHistory(current => current && { ...current, tick }),
+              } : undefined}
               onRestart={() => restart(options)} onAlternate={alternateOutcome}
             />
           </Fragment>

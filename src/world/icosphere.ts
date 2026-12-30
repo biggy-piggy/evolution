@@ -1,7 +1,15 @@
 import type { Direction, Face } from './types'
 
 function unit(x: number, y: number, z: number): Direction {
-  const length = Math.hypot(x, y, z)
+  // Math.hypot rounds differently across engines, moving cells across climate
+  // boundaries. Keep the original mesh's scaled, compensated sum of squares.
+  const scale = Math.max(Math.abs(x), Math.abs(y), Math.abs(z))
+  const xx = (x / scale) ** 2
+  const yy = (y / scale) ** 2
+  const zz = (z / scale) ** 2
+  const xy = xx + yy
+  const roundingError = (xy - xx) - yy
+  const length = scale * Math.sqrt(xy + (zz - roundingError))
   return Object.freeze([x / length, y / length, z / length] as const)
 }
 

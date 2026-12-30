@@ -2,6 +2,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { MathUtils, Quaternion, Spherical, Vector3 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import type { HistoryPlace } from '../ui/historyView'
 import { useView } from '../ui/view'
 import type { WorldMap } from '../world/types'
 import type { ScenePlayback } from './playback'
@@ -60,7 +61,12 @@ function campShot(ground: Vector3, minimumRadius: number, follow: {
   return shot
 }
 
-export function Camera({ world, frame }: { world: WorldMap; frame: ScenePlayback }) {
+export function Camera({ world, frame, historyCell, historyFraming }: {
+  world: WorldMap
+  frame: ScenePlayback
+  historyCell?: number
+  historyFraming?: HistoryPlace['framing']
+}) {
   const camera = useThree(state => state.camera)
   const canvas = useThree(state => state.gl.domElement)
   const { width, height } = useThree(state => state.size)
@@ -72,6 +78,13 @@ export function Camera({ world, frame }: { world: WorldMap; frame: ScenePlayback
   const orbitUpdates = useRef<ReturnType<typeof observeManualOrbit> | null>(null)
   const target = useRef<CameraShot | null>(null)
   const manual = useRef(false)
+  const restored = useRef(false)
+  const liveView = useRef<{
+    shot: CameraShot
+    target: CameraShot | null
+    manual: boolean
+    last: Vector3
+  } | null>(null)
   const follow = useMemo(() => ({
     shot: orbitShot(0), last: new Vector3(Infinity, Infinity, Infinity),
     normal: new Vector3(), east: new Vector3(), north: new Vector3(),
@@ -93,6 +106,9 @@ export function Camera({ world, frame }: { world: WorldMap; frame: ScenePlayback
   }, [world])
 
   const aspect = width / Math.max(height, 1)
+  const historyDistance = historyFraming
+    ? (historyFraming === 'bridge' ? 1.85 : 1.3) * Math.max(1, 0.85 / Math.max(aspect, 0.5))
+    : 1
   const framing = aspect < 1 ? 0.99 * aspect : MathUtils.lerp(0.99, 0.90, MathUtils.clamp((aspect - 1) / 0.25, 0, 1))
   const orbitDistance = Math.hypot(bounds.rim, bounds.rim / (fieldSlope * Math.max(framing, 0.01)))
   const minimumRadius = bounds.peak + 0.08
@@ -149,14 +165,46 @@ export function Camera({ world, frame }: { world: WorldMap; frame: ScenePlayback
   }, [camera, canvas, current, world])
 
   useLayoutEffect(() => {
+    const controller = controls.current
+    if (!controller) return
+    const site = historyCell === undefined ? undefined : world.cells[historyCell]
+    if (site) {
+      liveView.current ??= {
+        shot: { position: camera.position.clone(), aim: controller.target.clone() },
+        target: target.current && { position: target.current.position.clone(), aim: target.current.aim.clone() },
+        manual: manual.current,
+        last: follow.last.clone(),
+      }
+      const ground = new Vector3(...site.direction).multiplyScalar(1 + Math.max(site.height, world.seaLevel))
+      manual.current = false
+      const shot = campShot(ground, minimumRadius, follow)
+      shot.position.sub(shot.aim).multiplyScalar(historyDistance).add(shot.aim)
+      target.current = shot
+      return
+    }
+
+    const saved = liveView.current
+    if (saved) {
+      liveView.current = null
+      camera.position.copy(saved.shot.position)
+      controller.target.copy(saved.shot.aim)
+      target.current = saved.target
+      manual.current = saved.manual
+      follow.last.copy(saved.last)
+      orbitUpdates.current?.update()
+      camera.updateMatrixWorld()
+      restored.current = true
+      return
+    }
+
     manual.current = false
     follow.last.set(Infinity, Infinity, Infinity)
     target.current = selected ? null : orbitShot(orbit.current)
-  }, [focusRequest, follow, orbitRequest, selected, world])
+  }, [camera, focusRequest, follow, historyCell, historyDistance, minimumRadius, orbitRequest, selected, world])
 
   useLayoutEffect(() => {
     if (controls.current) controls.current.maxDistance = Math.max(12, orbitDistance * 1.8)
-    if (!selected && !manual.current) target.current = orbitShot(orbitDistance)
+    if (!liveView.current && !selected && !manual.current) target.current = orbitShot(orbitDistance)
   }, [orbitDistance, selected])
 
   useLayoutEffect(() => {
@@ -169,8 +217,12 @@ export function Camera({ world, frame }: { world: WorldMap; frame: ScenePlayback
   useFrame((_, delta) => {
     const controller = controls.current
     if (!controller) return
+    if (restored.current) {
+      restored.current = false
+      return
+    }
 
-    const ground = selected && frame.poses.get(selected)?.position
+    const ground = !liveView.current && selected && frame.poses.get(selected)?.position
     if (!manual.current && ground && !follow.last.equals(ground)) {
       follow.last.copy(ground)
       target.current = campShot(ground, minimumRadius, follow)

@@ -40,11 +40,37 @@ export function createRuntime(createGame: (start: Start) => SimState, send: (rep
     session.carry -= steps * tickMicros
 
     try {
-      session.state = advance(session.state, steps)
+      const previous = session.state
+      session.state = advance(previous, steps)
+      const snapshot = snapshotOf(session.state)
+      // A packet can span several milestones, e.g. after a long frame.
+      const append = previous.history !== undefined
+      let reuseRivers = false
+      let recordCoast = false
+      if (append) {
+        snapshot.events = snapshot.events.slice(previous.events.length)
+        snapshot.history = snapshot.history?.slice(previous.history?.length)
+        const coast = snapshot.coastline
+        recordCoast = coast?.at(-1)?.tick === snapshot.tick
+        snapshot.coastline = coast?.slice(previous.coastline?.length ?? 0, recordCoast ? -1 : undefined)
+        const last = previous.weather
+        reuseRivers = !!(snapshot.weather && last
+          && snapshot.weather.rivers === last.rivers && snapshot.weather.outlets === last.outlets
+          && !snapshot.coastline?.some(row => row.weather.rivers !== last.rivers || row.weather.outlets !== last.outlets))
+        if (reuseRivers && snapshot.weather) {
+          snapshot.weather = { ...snapshot.weather, rivers: [], outlets: undefined }
+          snapshot.coastline = snapshot.coastline?.map(frame => ({
+            ...frame, weather: { ...frame.weather, rivers: [], outlets: undefined },
+          }))
+        }
+      }
       send({
         type: session.state.tick === session.state.endTick ? 'finished' : 'snapshot',
         sessionId: latestSessionId,
-        snapshot: snapshotOf(session.state),
+        snapshot,
+        ...(append && { append: true as const }),
+        ...(reuseRivers && { reuseRivers: true as const }),
+        ...(recordCoast && { recordCoast: true as const }),
       })
     } catch (error) {
       reportError(error)

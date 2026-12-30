@@ -1,22 +1,16 @@
-import { useRef, useState, type CSSProperties, type Ref } from 'react'
-import type { Snapshot, StoryEvent } from '../sim/protocol'
-import { tribes, type Biome, type Cell, type TribeId, type WorldMap } from '../world/types'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react'
+import type { PlaceFrame, Snapshot, StoryEvent } from '../sim/protocol'
+import { tribes, type Cell, type TribeId, type WorldMap } from '../world/types'
+import { eventHistoryPlace, type HistoryPlace } from './historyView'
+import { PlaceHistory } from './PlaceHistory'
+import { biomeNames, number, SocietyDetails, weatherLabel } from './SocietyDetails'
+import { StoryRail } from './StoryRail'
 import Tribes, { TribeGlyph } from './Tribes'
 import { formatTime, type SessionOptions } from './session'
 import { EpochTimeline, epochTicks, epochs, PlaybackActions } from './Timeline'
-import { returnToOrbit, selectTribe, zoomCamera } from './view'
+import { resetPlaceCamera, returnToOrbit, selectTribe, zoomCamera } from './view'
 import styles from '../App.module.css'
 
-const biomes: Record<Biome, string> = {
-  ocean: 'Океан',
-  shallow: 'Мелководье',
-  beach: 'Побережье',
-  grass: 'Равнина',
-  forest: 'Лес',
-  desert: 'Пустыня',
-  rock: 'Скалы',
-  snow: 'Снега',
-}
 function foodLabel(food: number) {
   if (food >= 0.7) return 'В изобилии'
   if (food >= 0.35) return 'Достаточно'
@@ -26,10 +20,8 @@ function foodLabel(food: number) {
 function terrainLabel(site: Cell, seaLevel: number, boats: boolean) {
   if (site.height <= seaLevel) return boats ? 'Пролив' : 'Под водой'
   if (site.biome === 'ocean' || site.biome === 'shallow') return 'Песчаная отмель'
-  return biomes[site.biome]
+  return biomeNames[site.biome]
 }
-
-const number = new Intl.NumberFormat('ru', { maximumFractionDigits: 1 })
 
 export function Logo() {
   return (
@@ -52,7 +44,8 @@ function Sunrise() {
   )
 }
 
-export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef, resetSeed, onRestart, onAlternate }: {
+export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef, resetSeed, onRestart, onAlternate,
+  history, onOpenHistory }: {
   world: WorldMap
   snapshot: Snapshot
   stock: SessionOptions['stock']
@@ -62,29 +55,50 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
   resetSeed: () => void
   onRestart: () => void
   onAlternate: () => void
+  history?: {
+    place: HistoryPlace
+    frame: PlaceFrame
+    frames: readonly PlaceFrame[]
+    close: () => void
+    select: (tick: number) => void
+  }
+  onOpenHistory?: (place: HistoryPlace, trigger: HTMLButtonElement) => void
 }) {
   const [moreOpen, setMoreOpen] = useState(false)
   const moreButton = useRef<HTMLButtonElement>(null)
   const [epoch, setEpoch] = useState<number | null>(null)
   const [inspectedId, setInspectedId] = useState<string>()
   const storyHeading = useRef<HTMLHeadingElement>(null)
+  const campHeading = useRef<HTMLHeadingElement>(null)
+  const focusHeading = useRef<'camp' | 'story' | null>(null)
   const historySummary = useRef<HTMLElement>(null)
   const tribesPanel = useRef<HTMLElement>(null)
   const { tick, events, communities } = snapshot
   const latest = events.at(-1)
   const community = communities.find(item => item.tribeId === selected)
+  const society = community?.society
   const camp = world.starts.find(start => start.tribeId === selected)
   const cellId = community?.cellId ?? camp?.cellId
   const site = cellId === undefined ? undefined : world.cells[cellId]
   const inspected = events.find(item => item.id === inspectedId)
   const details = selected && (community || site)
-  const story = inspected ?? (!details && epoch === null ? latest : undefined)
+  const story = details && stock === null ? undefined : inspected ?? (!details && epoch === null ? latest : undefined)
   const intro = stock === null && !details && !story && (epoch === 0 || (epoch === null && tick === 0))
   const causes = story?.causeIds.flatMap(id => {
     const cause = events.find(item => item.id === id)
     return cause ? [cause] : []
   })
   const epochInfo = epochs[epoch ?? Math.min(epochs.length - 1, Math.floor(tick / epochTicks))]
+  const archiveAvailable = stock === null && Boolean(snapshot.history?.length && onOpenHistory)
+  const storyPlace = archiveAvailable && story && world.cells[story.cellId] ? eventHistoryPlace(story, snapshot) : undefined
+
+  useLayoutEffect(() => {
+    if (focusHeading.current) {
+      const heading = focusHeading.current === 'camp' ? campHeading : storyHeading
+      focusHeading.current = null
+      heading.current?.focus()
+    }
+  }, [selected, story?.id])
 
   function showLive() {
     setInspectedId(undefined)
@@ -94,16 +108,27 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
   }
 
   function inspectEvent(event: StoryEvent) {
+    if (stock === null) {
+      if (story?.id === event.id) storyHeading.current?.focus()
+      else focusHeading.current = 'story'
+    }
     setInspectedId(event.id)
     setEpoch(null)
     if (selected) returnToOrbit()
   }
 
+  function showPlace(place: HistoryPlace, trigger: HTMLButtonElement) {
+    setMoreOpen(false)
+    onOpenHistory?.(place, trigger)
+  }
+
   return (
     <>
-      <Tribes starts={world.starts} communities={communities} selected={selected} panelRef={tribesPanel} />
-      <footer className={styles.footer} data-marker-obstacle onKeyDown={event => {
+      <Tribes starts={world.starts} communities={communities} selected={selected} panelRef={tribesPanel}
+        historical={Boolean(history)} />
+      <footer className={styles.footer} data-more-open={moreOpen} data-marker-obstacle onKeyDown={event => {
         if (event.key === 'Escape' && moreOpen) {
+          event.preventDefault()
           setMoreOpen(false)
           moreButton.current?.focus()
         }
@@ -111,7 +136,9 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
         <div className={styles.cameraControls} role="group" aria-label="Управление камерой">
           <button type="button" aria-label="Отдалить" onClick={() => zoomCamera(1)}>−</button>
           <button type="button" aria-label="Приблизить" onClick={() => zoomCamera(-1)}>+</button>
-          <button type="button" className={styles.resetCamera} aria-label="Вернуть исходный ракурс" onClick={returnToOrbit}>
+          <button type="button" className={styles.resetCamera}
+            aria-label={history ? 'Вернуть ракурс места' : 'Вернуть исходный ракурс'}
+            onClick={history ? resetPlaceCamera : returnToOrbit}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
               <path d="M4 10a8 8 0 1 1 2 7M4 4v6h6" />
             </svg>
@@ -121,132 +148,171 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
         </div>
         <div id="world-options" className={styles.footerOptions} data-open={moreOpen} data-marker-obstacle>
           <PlaybackActions stock={stock} onRestart={onRestart} onAlternate={onAlternate} />
-          <EpochTimeline tick={tick} inspected={epoch} onInspect={index => {
+          {stock === null && <button type="button" className={`${styles.control} ${styles.restoreEyra}`} onClick={resetSeed}>Вернуть Эйру</button>}
+        </div>
+        <EpochTimeline tick={history?.frame.tick ?? tick} inspected={history ? null : epoch}
+          available={history?.frames.map(frame => frame.tick)}
+          onInspect={index => {
+            if (history) {
+              history.select(index * epochTicks)
+              return
+            }
             if (selected) returnToOrbit()
             setInspectedId(undefined)
             setEpoch(epoch === index ? null : index)
-            if (moreOpen) {
-              setMoreOpen(false)
-              moreButton.current?.focus()
-            }
           }} />
-          {stock === null && <button type="button" className={`${styles.control} ${styles.restoreEyra}`} onClick={resetSeed}>Вернуть Эйру</button>}
-        </div>
       </footer>
-      <aside className={styles.storyRail} aria-label="Мир и события" tabIndex={0} data-marker-obstacle>
-        {story ? (
-          <section className={styles.event} ref={eventRef} data-event-cell={story.cellId} aria-labelledby="story-title">
-            <p className={styles.epochTime}>{formatTime(story.tick)} · {inspected ? 'Из хроники' : 'Событие'}</p>
-            <h2 id="story-title" ref={storyHeading} tabIndex={-1}>{story.title}</h2>
-            <p>{story.reason}</p>
-            {story.participants.length > 0 && (
-              <div className={styles.participants} role="group" aria-label="Участники события">
-                {story.participants.map(id => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={styles.participant}
-                    style={{ '--tribe-color': tribes[id].color } as CSSProperties}
-                    aria-label={`Выбрать ${tribes[id].name} из участников события`}
-                    aria-pressed={selected === id}
-                    onClick={() => {
-                      setInspectedId(story.id)
-                      selectTribe(id)
-                    }}
-                  >
-                    <TribeGlyph id={id} />
-                    {tribes[id].name}
-                  </button>
-                ))}
-              </div>
-            )}
-            {causes && causes.length > 0 && (
-              <div className={styles.causes} role="group" aria-label="Предыдущие причины">
-                <span>Перед этим</span>
-                {causes.map(cause => (
-                  <button type="button" key={cause.id} onClick={() => {
-                    inspectEvent(cause)
-                    storyHeading.current?.focus()
-                  }}>{cause.title}</button>
-                ))}
-              </div>
-            )}
-          </section>
-        ) : intro ? (
-          <section className={styles.event} ref={eventRef} data-dawn="true">
-            <Sunrise />
-            <h2>Первый рассвет</h2>
-            <p>{world.seed === 'eyra' ? 'Пять племён. Два берега.' : 'Пять племён начинают свой путь.'}</p>
-            <p className={styles.scenarioHint}>Откройте «Переправу», чтобы увидеть одну встречу при разных запасах Нэя.</p>
-          </section>
-        ) : !details && (
-          <section className={styles.event}>
-            {stock !== null && epoch === null ? (
-              <>
-                <p className={styles.epochTime}>{epochInfo[0]} · {formatTime(tick)}</p>
-                <h2>Переправа</h2>
-                <p>Нажмите «Пуск» и наблюдайте за Ару и Нэя на двух берегах.</p>
-                <p className={styles.scenarioHint}>Запасы Нэя на старте — {stock}. «Другой исход» начнёт тот же мир с {stock === 80 ? 10 : 80} единицами запасов.</p>
-              </>
-            ) : (
-              <>
-                <p className={styles.epochTime}>{epochInfo[1]}</p>
-                <h2>{epochInfo[0]}</h2>
-                <p>{epochInfo[2]}</p>
-              </>
-            )}
-          </section>
-        )}
-        {details && (
-          <section className={styles.event} data-camp="true" aria-labelledby="camp-title">
-            <h2 id="camp-title">{tribes[selected].name}</h2>
-            <dl className={styles.campDetails}>
-              {site && (
+      <StoryRail label={history ? 'Обзор прошлого' : 'Мир и события'}>
+        <div hidden={Boolean(history)}>
+          {story ? (
+            <section className={styles.event} ref={history ? undefined : eventRef} data-event-cell={story.cellId} aria-labelledby="story-title">
+              <p className={styles.epochTime}>{formatTime(story.tick)} · {inspected ? 'Из хроники' : 'Событие'}</p>
+              <h2 id="story-title" ref={storyHeading} tabIndex={-1}>{story.title}</h2>
+              <p>{story.reason}</p>
+              {storyPlace && (story.kind !== 'finished' || inspected || storyPlace.framing === 'bridge') && (
+                <button type="button" className={`${styles.control} ${styles.historyAction}`}
+                  onClick={event => showPlace(storyPlace, event.currentTarget)}>История места</button>
+              )}
+              {story.participants.length > 0 && (
+                <div className={styles.participants} role="group" aria-label="Участники события">
+                  {story.participants.map(id => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={styles.participant}
+                      style={{ '--tribe-color': tribes[id].color } as CSSProperties}
+                      aria-label={`Выбрать ${tribes[id].name} из участников события`}
+                      aria-pressed={selected === id}
+                      onClick={() => {
+                        if (stock === null) focusHeading.current = 'camp'
+                        setInspectedId(story.id)
+                        selectTribe(id)
+                      }}
+                    >
+                      <TribeGlyph id={id} />
+                      {tribes[id].name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {causes && causes.length > 0 && (
+                <div className={styles.causes} role="group" aria-label="Предыдущие причины">
+                  <span>Перед этим</span>
+                  {causes.map(cause => {
+                    const duplicates = causes.filter(item => item.title === cause.title)
+                    const participants = cause.participants.map(id => tribes[id].name).join(', ')
+                    const uniqueNames = participants && duplicates.filter(item => item.participants.join() === cause.participants.join()).length === 1
+                    const detail = duplicates.length > 1 ? uniqueNames ? participants : formatTime(cause.tick) : ''
+                    return (
+                      <button type="button" key={cause.id} onClick={() => {
+                        inspectEvent(cause)
+                        if (stock !== null) storyHeading.current?.focus()
+                      }}>{detail ? `${detail} · ${cause.title}` : cause.title}</button>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+          ) : intro ? (
+            <section className={styles.event} ref={history ? undefined : eventRef} data-dawn="true">
+              <Sunrise />
+              <h2>Первый рассвет</h2>
+              <p>{world.seed === 'eyra' ? 'Пять племён. Два берега.' : 'Пять племён начинают свой путь.'}</p>
+              <p className={styles.scenarioHint}>Откройте «Переправу», чтобы увидеть одну встречу при разных запасах Нэя.</p>
+            </section>
+          ) : !details && (
+            <section className={styles.event}>
+              {stock !== null && epoch === null ? (
                 <>
-                  <div><dt>Местность</dt><dd>{terrainLabel(site, snapshot.seaLevel, community?.boats ?? false)}</dd></div>
-                  <div><dt>Пресная вода</dt><dd>{site.freshWater ? 'Есть' : 'Нет'}</dd></div>
-                  <div><dt>Пища</dt><dd>{foodLabel(site.food)}</dd></div>
+                  <p className={styles.epochTime}>{epochInfo[0]} · {formatTime(tick)}</p>
+                  <h2>Переправа</h2>
+                  <p>Нажмите «Пуск» и наблюдайте за Ару и Нэя на двух берегах.</p>
+                  <p className={styles.scenarioHint}>Запасы Нэя на старте — {stock}. «Другой исход» начнёт тот же мир с {stock === 80 ? 10 : 80} единицами запасов.</p>
+                </>
+              ) : (
+                <>
+                  <p className={styles.epochTime}>{epochInfo[1]}</p>
+                  <h2>{epochInfo[0]}</h2>
+                  <p>{epochInfo[2]}</p>
                 </>
               )}
-              {community && (
-                <>
-                  <div><dt>Население</dt><dd>{number.format(community.population)}</dd></div>
-                  <div><dt>Запасы</dt><dd>{number.format(community.food)}</dd></div>
-                  <div><dt>Настроение</dt><dd>{community.mood}</dd></div>
-                  <div><dt>Цель</dt><dd>{community.goal}</dd></div>
-                  {community.boats && <div><dt>Путь</dt><dd>На лодках</dd></div>}
-                </>
+            </section>
+          )}
+          {details && (
+            <section className={styles.event} data-camp="true" data-society={Boolean(society)} aria-labelledby="camp-title"
+              style={{ '--tribe-color': tribes[selected].color } as CSSProperties}>
+              <h2 id="camp-title" ref={campHeading} tabIndex={-1} className={styles.campTitle}>
+                <TribeGlyph id={selected} />{tribes[selected].name}
+              </h2>
+              {society && (
+                <p className={styles.generation}>
+                  {society.mergedInto ? `В составе ${tribes[society.mergedInto].name}` :
+                    community?.population === 0 ? 'Община исчезла' : `Поколение ${number.format(society.generation)}`}
+                </p>
               )}
-            </dl>
-            {community?.reason && <p className={styles.campReason}>{community.reason}</p>}
-            <button type="button" className={styles.control} onClick={() => {
-              const tribeButton = tribesPanel.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
-              returnToOrbit()
-              tribeButton?.focus()
-            }}>На орбиту</button>
-          </section>
+              <dl className={styles.campDetails}>
+                {society ? (
+                  <>
+                    <div><dt>Погода</dt><dd>{weatherLabel(society.local)}</dd></div>
+                    <div><dt>Местность</dt><dd>{biomeNames[society.local.biome]}</dd></div>
+                    <div><dt>Пресная вода</dt><dd>{society.local.freshWater ? 'Есть' : 'Нет'}</dd></div>
+                  </>
+                ) : site && (
+                  <>
+                    <div><dt>Местность</dt><dd>{terrainLabel(site, snapshot.seaLevel, community?.boats ?? false)}</dd></div>
+                    <div><dt>Пресная вода</dt><dd>{site.freshWater ? 'Есть' : 'Нет'}</dd></div>
+                    <div><dt>Пища</dt><dd>{foodLabel(site.food)}</dd></div>
+                  </>
+                )}
+                {community && (
+                  <>
+                    <div><dt>Население</dt><dd>{number.format(community.population)}</dd></div>
+                    <div><dt>Запасы</dt><dd>{number.format(community.food)}</dd></div>
+                    <div><dt>Настроение</dt><dd>{community.mood}</dd></div>
+                    <div><dt>Цель</dt><dd>{community.goal}</dd></div>
+                    {community.boats && <div><dt>Путь</dt><dd>На лодках</dd></div>}
+                  </>
+                )}
+              </dl>
+              {community?.reason && <p className={styles.campReason}>{community.reason}</p>}
+              <div className={styles.campActions}>
+                {archiveAvailable && camp && (
+                  <button type="button" className={`${styles.control} ${styles.historyAction}`}
+                    onClick={event => showPlace({ cellId: camp.cellId, tribeId: selected }, event.currentTarget)}>История места</button>
+                )}
+                <button type="button" className={styles.control} onClick={() => {
+                  const tribeButton = tribesPanel.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+                  returnToOrbit()
+                  tribeButton?.focus()
+                }}>На орбиту</button>
+              </div>
+              {community && society && <SocietyDetails community={community} links={snapshot.links ?? []} />}
+            </section>
+          )}
+          {events.length > 0 && (
+            <details className={styles.chronicle}>
+              <summary ref={historySummary}>Хроника <span>{events.length}</span></summary>
+              {inspected && <button type="button" className={styles.backToLive} onClick={showLive}>К текущим событиям</button>}
+              <ol>
+                {[...events].reverse().map(event => (
+                  <li key={event.id}>
+                    <button type="button" aria-pressed={inspectedId === event.id} onClick={() => inspectEvent(event)}>
+                      <time aria-hidden="true">{formatTime(event.tick)}</time>
+                      <span>{event.title}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
+          {latest && <p className={styles.srOnly} role="status">{latest.title}. {latest.reason}</p>}
+          {finished && !latest && <p className={styles.scenarioHint}>За эту партию событий не произошло.</p>}
+        </div>
+        {history && (
+          <PlaceHistory world={world} place={history.place} frames={history.frames} frame={history.frame} events={events}
+            eventRef={eventRef} onSelect={history.select} onClose={history.close} />
         )}
-        {events.length > 0 && (
-          <details className={styles.chronicle}>
-            <summary ref={historySummary}>Хроника <span>{events.length}</span></summary>
-            {inspected && <button type="button" className={styles.backToLive} onClick={showLive}>К текущим событиям</button>}
-            <ol>
-              {[...events].reverse().map(event => (
-                <li key={event.id}>
-                  <button type="button" aria-pressed={inspectedId === event.id} onClick={() => inspectEvent(event)}>
-                    <time aria-hidden="true">{formatTime(event.tick)}</time>
-                    <span>{event.title}</span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </details>
-        )}
-        {latest && <p className={styles.srOnly} role="status">{latest.title}. {latest.reason}</p>}
-        {finished && !latest && <p className={styles.scenarioHint}>За эту партию событий не произошло.</p>}
-      </aside>
-
-
+      </StoryRail>
     </>
   )
 }

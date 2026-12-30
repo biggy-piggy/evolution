@@ -112,7 +112,7 @@ export function createSession(
       fail(reply.message)
       return
     }
-    const { snapshot } = reply
+    let { snapshot } = reply
     if (reply.type === 'ready') {
       if (state.status !== 'loading') return
       publish({ ...state, status: 'ready', world: { id: sessionId, map: reply.map, playback: { current: snapshot } }, snapshot })
@@ -122,6 +122,28 @@ export function createSession(
     const world = state.world
     const displayed = state.snapshot
     if (state.status !== 'ready' || !world || !displayed || snapshot.tick < world.playback.current.tick) return
+    if (reply.append) {
+      // The HUD can lag by part of a second. Only playback has all prior packets.
+      const last = world.playback.current
+      if (snapshot.tick === last.tick) return
+      const network = reply.reuseRivers && last.weather
+        ? { rivers: last.weather.rivers, outlets: last.weather.outlets } : undefined
+      const weather = network && snapshot.weather ? { ...snapshot.weather, ...network } : snapshot.weather
+      const observations = (snapshot.coastline ?? []).map(frame => network
+        ? { ...frame, weather: { ...frame.weather, ...network } } : frame)
+      if (reply.recordCoast && weather) {
+        // Never keep a reference to the entire snapshot and its accumulated history.
+        const { tick, seaLevel, communities, links = [] } = snapshot
+        observations.push({ tick, seaLevel, communities, links, weather, events: [] })
+      }
+      snapshot = {
+        ...snapshot,
+        events: snapshot.events.length ? [...last.events, ...snapshot.events] : last.events,
+        history: snapshot.history?.length ? [...(last.history ?? []), ...snapshot.history] : last.history,
+        coastline: observations.length ? [...(last.coastline ?? []), ...observations] : last.coastline,
+        weather,
+      }
+    }
     world.playback.current = snapshot
     if (reply.type === 'finished') {
       release(false)

@@ -95,13 +95,23 @@ it('сообщает об ошибке запуска под идентифик�
 })
 
 it('завершает 30 минут на дробной начальной отметке после ровно 36000 обновлений', () => {
-  const { command, update, replies, tick } = clock()
+  let finalTick = 0
+  let finished = 0
+  let snapshots = 0
+  const { command, update } = createRuntime(({ seed }) => newGame(seed), reply => {
+    if (reply.type === 'error') throw Error(reply.message)
+    if (reply.type === 'ready') return
+    finalTick = reply.snapshot.tick
+    if (reply.type === 'finished') finished++
+    snapshots++
+  })
   const origin = 1000.2
   command(start(1), origin)
   command({ type: 'resume', sessionId: 1 }, origin)
   for (let i = 1; i <= 36000; i++) update(origin + i * 50)
-  expect(tick()).toBe(18000)
-  expect(replies.filter(reply => reply.type === 'finished')).toHaveLength(1)
+  expect(finalTick).toBe(18000)
+  expect(snapshots).toBe(18000)
+  expect(finished).toBe(1)
 })
 
 it('сохраняет собственное состояние генератора для каждого seed', () => {

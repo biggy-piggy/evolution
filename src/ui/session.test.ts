@@ -148,3 +148,70 @@ describe('ссылки и календарь', () => {
       .toEqual(['00:00', '00:00', '00:01', '12:00', '12:01', '18:00', '30:00'])
   })
 })
+
+it('собирает лишь новые записи одной партии и сохраняет их после остановки Worker', () => {
+  const { session, workers } = setup()
+  const options = { seed: 'eyra', stock: null }
+  session.start(options, false)
+  const frame = (tick: number) => ({
+    ...snapshot(tick), events: [], links: [],
+    weather: { rain: 0, temperature: 16, snow: 0, ice: 0, regions: [], rivers: [] },
+  })
+  const addition = (tick: number) => ({
+    ...snapshot(tick), history: [frame(tick)],
+    coastline: [{ ...frame(tick - 5), seaLevel: -0.01 }],
+    events: [{ tick, id: String(tick), kind: 'arrival', cellId: 5, participants: [], causeIds: [], title: '', reason: '' }],
+  })
+  const worker = workers[0]
+  worker.reply({ type: 'ready', sessionId: 1, map, snapshot: { ...snapshot(0), history: [frame(0)] } })
+  for (const tick of [7500, 7500, 123, 18000]) {
+    worker.reply({ type: tick === 18000 ? 'finished' : 'snapshot', sessionId: 1, snapshot: addition(tick), append: true })
+  }
+  expect(worker.terminated).toBe(true)
+  expect(session.getState().snapshot?.history?.map(row => row.tick)).toEqual([0, 7500, 18000])
+  expect(session.getState().snapshot?.events.map(event => event.tick)).toEqual([7500, 18000])
+  expect(session.getState().snapshot?.coastline?.map(row => row.tick)).toEqual([7495, 17995])
+  session.start(options, false)
+  workers[1].reply({ type: 'ready', sessionId: 2, map, snapshot: { ...snapshot(0), history: [frame(0)] } })
+  expect(session.getState().snapshot?.history?.map(row => row.tick)).toEqual([0])
+  expect(session.getState().snapshot?.coastline).toBeUndefined()
+  expect(session.getState().snapshot?.events).toEqual([])
+})
+
+it('восстанавливает русла из предыдущего кадра, включая поворот русла и полное пересыхание', () => {
+  const { session, workers } = setup()
+  const climate = { temperature: 0, rain: 0, snow: 0, regions: [], ice: 0, rivers: [5], outlets: [2] }
+  session.start({ seed: 'eyra', stock: null }, false)
+  const worker = workers[0]
+  worker.reply({ type: 'ready', sessionId: 1, map, snapshot: { ...snapshot(0), weather: climate } })
+  session.togglePause()
+  worker.reply({ type: 'snapshot', sessionId: 1, append: true, snapshot: {
+    ...snapshot(1), weather: { ...climate, outlets: [3] },
+  } })
+  const empty = { ...climate, rivers: [], outlets: undefined }
+  worker.reply({ type: 'snapshot', sessionId: 1, append: true, reuseRivers: true,
+    snapshot: { ...snapshot(2), weather: { ...empty, rain: 0.4 } } })
+  const live = session.getState().world!.playback
+  expect(live.current.weather).toMatchObject({ rivers: [5], outlets: [3], rain: 0.4 })
+  worker.reply({ type: 'snapshot', sessionId: 1, append: true, snapshot: { ...snapshot(3), weather: empty } })
+  expect(live.current.weather?.rivers).toEqual([])
+})
+
+it('восстанавливает точное состояние берега из двух шагов в одном пакете без копий речной сети', () => {
+  const { session, workers } = setup()
+  session.start({ seed: 'eyra', stock: null }, false)
+  const worker = workers[0]
+  const weather = { temperature: 7, rain: 0.6, snow: 0, regions: [], ice: 0.4, rivers: [5], outlets: [2] }
+  worker.reply({ type: 'ready', sessionId: 1, map, snapshot: { ...snapshot(5000), weather } })
+  const sparse = { ...weather, ice: 0.41, rivers: [], outlets: undefined }
+  worker.reply({ type: 'finished', sessionId: 1, append: true, reuseRivers: true, recordCoast: true,
+    snapshot: { ...snapshot(5002), seaLevel: -0.015, weather: { ...sparse, ice: 0.42 },
+      coastline: [{ ...snapshot(5001), seaLevel: -0.014, events: [], links: [], weather: sparse }] } })
+  const archived = session.getState().snapshot?.coastline ?? []
+  expect(archived.map(frame => [frame.tick, frame.seaLevel, frame.weather.ice]))
+    .toEqual([[5001, -0.014, 0.41], [5002, -0.015, 0.42]])
+  for (const { weather: saved } of archived) {
+    expect(saved.rivers).toBe(weather.rivers)
+    expect(saved.outlets).toBe(weather.outlets)
+  }
+})

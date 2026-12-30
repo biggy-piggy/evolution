@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { BackSide, Vector2, Vector3 } from 'three'
+import type { DataTexture, IUniform } from 'three'
 import { randomFor, unit } from './terrain'
 import type { Placement } from './inhabitants'
 import { surfaceFrame } from './inhabitants'
@@ -7,6 +8,7 @@ import { SceneGeometry } from './SceneGeometry'
 import { atmosphereFragment, cloudFragment, surfaceVertex } from './weatherShaders'
 
 export type SceneLight = {
+  /** Visual time in seconds and sunset strength. */
   readonly uClock: { readonly value: Vector2 }
   readonly uSun: { readonly value: Vector3 }
 }
@@ -70,8 +72,11 @@ function Rain({ seed, patches, light }: { seed: string; patches: readonly Placem
   )
 }
 
-export function Atmosphere({ seed, radius, rain, light }: {
+const climateDefines = { SIMULATED_CLIMATE: 1 }
+
+export function Atmosphere({ seed, radius, rain, light, climate }: {
   seed: string; radius: number; rain: readonly Placement[]; light: SceneLight
+  climate?: IUniform<DataTexture>
 }) {
   const uniforms = useMemo(() => {
     const shared = { ...light, uRadius: { value: radius } }
@@ -80,11 +85,12 @@ export function Atmosphere({ seed, radius, rain, light }: {
       haze: { ...shared, uHalo: { value: 0 } },
       clouds: {
         ...shared,
+        ...(climate && { uClimate: climate }),
         uSeed: { value: seed === 'eyra' ? 0.7 : randomFor(seed + '/sky')() * 30 },
         uStorm: { value: new Vector3(...(rain.length ? unit(rain[0].position) : [0, 0, 0] as const)) },
       },
     }
-  }, [light, radius, rain, seed])
+  }, [light, radius, rain, seed, climate])
 
   return (
     <>
@@ -100,10 +106,10 @@ export function Atmosphere({ seed, radius, rain, light }: {
       </mesh>
       <mesh renderOrder={3}>
         <sphereGeometry args={[radius + 0.16, 96, 64]} />
-        <shaderMaterial uniforms={uniforms.clouds} vertexShader={surfaceVertex} fragmentShader={cloudFragment}
+        <shaderMaterial key={climate ? 'climate' : 'demo'} defines={climate ? climateDefines : undefined} uniforms={uniforms.clouds} vertexShader={surfaceVertex} fragmentShader={cloudFragment}
           transparent depthWrite={false} />
       </mesh>
-      <Rain seed={seed} patches={rain} light={light} />
+      {!climate && <Rain seed={seed} patches={rain} light={light} />}
     </>
   )
 }
