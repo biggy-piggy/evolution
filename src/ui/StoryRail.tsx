@@ -1,7 +1,12 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, type KeyboardEventHandler, type ReactNode } from 'react'
 import styles from '../App.module.css'
 
-export function StoryRail({ label, children }: { label: string; children: ReactNode }) {
+export function StoryRail({ label, children, onKeyDown, chronicleOpen }: {
+  label: string
+  children: ReactNode
+  onKeyDown?: KeyboardEventHandler<HTMLElement>
+  chronicleOpen?: boolean
+}) {
   const rail = useRef<HTMLElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
@@ -34,7 +39,8 @@ export function StoryRail({ label, children }: { label: string; children: ReactN
   }, [hint])
 
   return (
-    <aside ref={rail} className={styles.storyRail} data-marker-obstacle>
+    <aside ref={rail} className={styles.storyRail} onKeyDown={onKeyDown} data-chronicle-open={chronicleOpen || undefined}
+      data-marker-obstacle>
       <div ref={scroll} className={styles.storyScroll} role="region" aria-label={label} tabIndex={0}>
         <div ref={content}>{children}</div>
       </div>

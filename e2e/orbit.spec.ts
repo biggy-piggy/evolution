@@ -206,19 +206,35 @@ test('A3: на 390 × 844 проекция выбранной стоянки п�
     outsideCard: true,
   })
 
-  await test.step('Клик по Сив в списке при 568 × 320 открывает карточку', async () => {
-    await page.setViewportSize({ width: 568, height: 320 })
-    await page.goto('./?seed=0')
-    await expectRendered(page)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 568, height: 320 })
+  await page.goto('./?seed=0')
+  await expectRendered(page)
+  await expect(page.getByRole('timer', { name: 'Время мира', exact: true })).toHaveText('00:00')
 
-    const siv = page.getByRole('group', { name: 'Племена', exact: true })
-      .getByRole('button', { name: 'Сив', exact: true })
-    await expect(siv).toBeInViewport({ ratio: 1 })
-    await siv.click()
-    await expect(page.locator('section[data-camp="true"]')
-      .getByRole('heading', { name: 'Сив', exact: true })).toBeVisible()
-    await expect(siv).toHaveAttribute('aria-pressed', 'true')
-  })
+  const siv = page.getByRole('group', { name: 'Племена', exact: true })
+    .getByRole('button', { name: 'Сив', exact: true })
+  const rail = page.getByRole('region', { name: 'Мир и события', exact: true })
+  const sivCard = rail.getByRole('region', { name: 'Сив', exact: true })
+  const heading = sivCard.getByRole('heading', { name: 'Сив', exact: true })
+  const orbit = sivCard.getByRole('button', { name: 'На орбиту', exact: true })
+
+  for (const height of [320, 300]) {
+    await test.step(`Карточка Сив читается и прокручивается при 568 × ${height}`, async () => {
+      await page.setViewportSize({ width: 568, height })
+      await rail.evaluate(panel => { panel.scrollTop = 0 })
+      await expect(siv).toBeInViewport({ ratio: 1 })
+      await siv.click()
+      await expect(siv).toHaveAttribute('aria-pressed', 'true')
+      await expect(heading).toBeInViewport({ ratio: 1 })
+
+      await orbit.scrollIntoViewIfNeeded()
+      await expect(orbit).toBeInViewport({ ratio: 1 })
+      await orbit.click()
+      await expect(siv).toHaveAttribute('aria-pressed', 'false')
+      await expect(sivCard).toBeHidden()
+    })
+  }
 
   expect(errors).toEqual([])
 })

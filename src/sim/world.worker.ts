@@ -1,10 +1,10 @@
 /// <reference lib="webworker" />
 
-import { createGame } from './crossing'
-import type { Command, Reply } from './protocol'
-import { createRuntime } from './runtime'
+import { createCheckpoints } from '../save/checkpoints'
+import type { Command } from './protocol'
+import { createPersistentRuntime } from './persistence'
 
 const worker = self as unknown as DedicatedWorkerGlobalScope
-const runtime = createRuntime(createGame, (reply: Reply) => worker.postMessage(reply))
-worker.onmessage = ({ data }: MessageEvent<Command>) => runtime.command(data, performance.now())
-worker.setInterval(() => runtime.update(performance.now()), 50)
+const runtime = createPersistentRuntime(reply => worker.postMessage(reply), createCheckpoints, () => performance.now())
+worker.onmessage = ({ data }: MessageEvent<Command>) => { void runtime.command(data) }
+worker.setInterval(runtime.update, 50)

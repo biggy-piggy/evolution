@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react'
 import type { Crisis, PlaceFrame, Snapshot, StoryEvent } from '../sim/protocol'
 import { tribes, type Cell, type TribeId, type WorldMap } from '../world/types'
+import { Chronicle } from './Chronicle'
+import chronicleStyles from './Chronicle.module.css'
 import { affectsSite, CommunityMemory, communitySite, CrisisDetails, MachineAuthority } from './ConsequencesDetails'
 import type { HistoryPlace } from './historyView'
 import { PlaceHistory, placeForHistoryEvent } from './PlaceHistory'
@@ -9,7 +11,7 @@ import { StoryRail } from './StoryRail'
 import Tribes, { TribeGlyph } from './Tribes'
 import { formatTime, type SessionOptions } from './session'
 import { EpochTimeline, epochTicks, epochs, PlaybackActions } from './Timeline'
-import { resetPlaceCamera, returnToOrbit, selectTribe, zoomCamera } from './view'
+import { resetPlaceCamera, returnToOrbit, selectTribe, useView, zoomCamera } from './view'
 import styles from '../App.module.css'
 
 function foodLabel(food: number) {
@@ -98,6 +100,11 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
 }) {
   const [moreOpen, setMoreOpen] = useState(false)
   const moreButton = useRef<HTMLButtonElement>(null)
+  const chronicleButton = useRef<HTMLButtonElement>(null)
+  const [chronicleFocusRequest, setChronicleFocusRequest] = useState<number | null>(null)
+  const focusRequest = useView(state => state.focusRequest)
+  const chronicleAvailable = finished && stock === null
+  const chronicleOpen = chronicleAvailable && chronicleFocusRequest === focusRequest
   const [epoch, setEpoch] = useState<number | null>(null)
   const [inspectedId, setInspectedId] = useState<string>()
   const storyHeading = useRef<HTMLHeadingElement>(null)
@@ -131,7 +138,12 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
       focusHeading.current = null
       heading.current?.focus()
     }
-  }, [selected, story?.id])
+  }, [selected, story?.id, focusRequest])
+
+  function closeChronicle() {
+    setChronicleFocusRequest(null)
+    chronicleButton.current?.focus()
+  }
 
   function showLive() {
     setInspectedId(undefined)
@@ -190,15 +202,38 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
               history.select(index * epochTicks)
               return
             }
+            setChronicleFocusRequest(null)
             if (selected) returnToOrbit()
             setInspectedId(undefined)
             setEpoch(epoch === index ? null : index)
           }} />
       </footer>
-      <StoryRail label={history ? 'Обзор прошлого' : 'Мир и события'}>
-        <div hidden={Boolean(history)}>
+      <StoryRail label={history ? 'Обзор прошлого' : 'Мир и события'} chronicleOpen={chronicleOpen && !history} onKeyDown={event => {
+        if (chronicleOpen && !history && !event.defaultPrevented && event.key === 'Escape') {
+          event.preventDefault()
+          closeChronicle()
+        }
+      }}>
+        {chronicleAvailable && (
+          <div hidden={Boolean(history)}>
+            <button type="button" className={`${styles.control} ${chronicleStyles.toggle}`} ref={chronicleButton}
+              aria-expanded={chronicleOpen} aria-controls="world-chronicle"
+              onClick={() => chronicleOpen ? closeChronicle() : setChronicleFocusRequest(focusRequest)}>
+              {chronicleOpen ? 'Закрыть хронику' : 'Три главы'}
+            </button>
+            <section id="world-chronicle" aria-labelledby="world-chronicle-title" hidden={!chronicleOpen}>
+              {chronicleOpen && <Chronicle world={world} snapshot={snapshot}
+                onPlace={onOpenHistory ? showPlace : undefined} onParticipant={id => {
+                  focusHeading.current = 'camp'
+                  selectTribe(id)
+                }} />}
+            </section>
+          </div>
+        )}
+        <div hidden={Boolean(history) || chronicleOpen}>
           {story ? (
-            <section className={styles.event} ref={history ? undefined : eventRef} data-event-cell={story.cellId} aria-labelledby="story-title">
+            <section className={styles.event} ref={history || chronicleOpen ? undefined : eventRef}
+              data-event-cell={story.cellId} aria-labelledby="story-title">
               <p className={styles.epochTime}>{formatTime(story.tick)} · {inspected ? 'Из хроники' : 'Событие'}</p>
               <h2 id="story-title" ref={storyHeading} tabIndex={-1}>{story.title}</h2>
               <p>{story.reason}</p>

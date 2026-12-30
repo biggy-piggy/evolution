@@ -46,14 +46,19 @@ export interface Snapshot extends Consequences {
   events: readonly StoryEvent[]
 }
 
+export type SaveStatus =
+  | { kind: 'saved' | 'restored'; tick: number; pauseId?: number }
+  | { kind: 'warning'; message: string }
+
 export type Command = { sessionId: number } & (
-  | { type: 'start'; seed: string; stock: 80 | 10 | null; speed: Speed; paused: boolean; hidden: boolean }
+  | { type: 'start'; seed: string; stock: 80 | 10 | null; speed: Speed; paused: boolean; hidden: boolean; fresh?: boolean }
   | { type: 'speed'; speed: Speed }
-  | { type: 'pause' | 'resume' | 'stop' }
+  | { type: 'pause'; pauseId?: number }
+  | { type: 'resume' | 'stop' }
   | { type: 'visibility'; hidden: boolean }
 )
 
-export type Reply = { sessionId: number } & (
+export type RuntimeReply = { sessionId: number } & (
   | { type: 'ready'; map: WorldMap; snapshot: Snapshot }
   | {
     type: 'snapshot' | 'finished'
@@ -66,6 +71,8 @@ export type Reply = { sessionId: number } & (
   }
   | { type: 'error'; message: string }
 )
+
+export type Reply = RuntimeReply | { type: 'save'; sessionId: number; save: SaveStatus }
 
 export interface Weather {
   /** Temperature in °C, precipitation and snow cover normalized to [0,1]. */

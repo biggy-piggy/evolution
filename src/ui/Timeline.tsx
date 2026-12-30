@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import type { Speed } from '../sim/protocol'
 import { finalTick } from '../sim/time'
 import { formatTime, type SessionOptions } from './session'
@@ -65,7 +65,7 @@ export function PlaybackActions({ stock, onRestart, onAlternate, inline = false 
   )
 }
 
-export function PlaybackControls({ stock, tick, speed, paused, finished, available, historicalTime, onToggle, onSpeed, onRestart, onAlternate }: {
+export function PlaybackControls({ stock, tick, speed, paused, finished, available, historicalTime, saveStatus, onToggle, onSpeed, onRestart, onAlternate }: {
   stock: SessionOptions['stock']
   tick?: number
   speed: Speed
@@ -73,6 +73,7 @@ export function PlaybackControls({ stock, tick, speed, paused, finished, availab
   finished: boolean
   available: boolean
   historicalTime?: string
+  saveStatus?: ReactNode
   onToggle: () => void
   onSpeed: (speed: Speed) => void
   onRestart: () => void
@@ -87,6 +88,7 @@ export function PlaybackControls({ stock, tick, speed, paused, finished, availab
             <span role="timer" aria-label="Время архива">{historicalTime}</span>
           </div>
           {tick !== undefined && <span className={styles.liveTime}>Настоящее · {formatTime(tick)}</span>}
+          {saveStatus}
         </div>
       </section>
     )
@@ -118,6 +120,7 @@ export function PlaybackControls({ stock, tick, speed, paused, finished, availab
         </div>
         <PlaybackActions stock={stock} onRestart={onRestart} onAlternate={onAlternate} inline />
         {finished && <span className={styles.finished} role="status">{stock === null ? 'Партия завершена' : 'Переправа завершена'}</span>}
+        {saveStatus}
       </div>
     </section>
   )
