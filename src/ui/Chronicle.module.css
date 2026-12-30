@@ -1,0 +1,110 @@
+.toggle.toggle {
+  margin: 0.18rem 0.25rem 0.55rem;
+  padding-inline: 0.7rem;
+  border-color: #e6b96d62;
+  color: var(--gold);
+  font-size: 0.87rem;
+}
+
+.card {
+  padding: clamp(0.55rem, 1.15vw, 1rem);
+  border: 1px solid #e6d4ad46;
+  border-radius: 0.6rem;
+  background: linear-gradient(150deg, #102532fa, #07151ef7 70%);
+  overflow-wrap: anywhere;
+}
+
+.card h2 {
+  margin: 0;
+  scroll-margin-block-start: 4.5rem;
+  font: normal clamp(1.4rem, 2.3vw, 2rem)/1.08 var(--serif);
+}
+
+.card :is(h2, textarea):focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.chapter,
+.share {
+  margin-top: 0.55rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #e6d4ad3d;
+}
+
+.chapter h3 {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.chapter .chapterLink {
+  display: grid;
+  width: 100%;
+  padding: 0.35rem 0.45rem;
+  border: 1px solid #e6d4ad46;
+  border-radius: 0.4rem;
+  background: #081823eb;
+  text-align: start;
+  line-height: 1.25;
+}
+
+.chapterLink time {
+  color: var(--gold);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.participants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.3rem;
+}
+
+.participants button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.1rem 0.4rem;
+  border: 1px solid #e6d4ad33;
+  border-radius: 0.35rem;
+  background: #081823eb;
+  font-size: 0.82rem;
+}
+
+.participants svg {
+  width: 1rem;
+  color: var(--tribe-color);
+}
+
+.chapterLink:not(:disabled):hover,
+.participants button:hover {
+  border-color: var(--gold);
+  background: #18303a;
+}
+
+.hint {
+  margin: 0.45rem 0 0;
+  color: var(--muted);
+  font-size: 0.81rem;
+}
+
+.hint:empty {
+  margin: 0;
+}
+
+.share button {
+  font-size: 0.85rem;
+}
+
+.share textarea {
+  width: 100%;
+  margin-top: 0.45rem;
+  padding: 0.4rem;
+  resize: vertical;
+  border: 1px solid #e6d4ad55;
+  border-radius: 0.35rem;
+  background: #081823eb;
+  color: inherit;
+  font: inherit;
+}

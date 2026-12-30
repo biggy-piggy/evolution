@@ -32,6 +32,50 @@ class FakeWorker implements SessionWorker {
 }
 
 describe('сессия', () => {
+  it('подтверждает только последнюю паузу, даже если на том же шаге сохранялись дважды', () => {
+    const { session, workers } = setup()
+    session.start({ seed: 'eyra', stock: null }, false)
+    const [worker] = workers
+    const saved = { kind: 'saved', tick: 300 } as const
+    worker.reply({ type: 'ready', sessionId: 1, map, snapshot: snapshot(300) })
+    worker.reply({ type: 'save', sessionId: 1, save: saved })
+    session.togglePause()
+    session.togglePause()
+    expect(session.getState().save).toBeUndefined()
+    session.togglePause()
+    session.togglePause()
+    worker.reply({ type: 'save', sessionId: 1, save: { ...saved, pauseId: 1 } })
+    expect(session.getState().save).toBeUndefined()
+    const warning = { kind: 'warning', message: 'В другой вкладке есть более новое сохранение.' } as const
+    worker.reply({ type: 'save', sessionId: 1, save: warning })
+    worker.reply({ type: 'save', sessionId: 1, save: { ...saved, pauseId: 1 } })
+    expect(session.getState().save).toEqual(warning)
+    worker.reply({ type: 'save', sessionId: 1, save: { ...saved, pauseId: 2 } })
+    expect(session.getState().save).toMatchObject(saved)
+    expect(worker.commands.at(-1)).toMatchObject({ type: 'pause', pauseId: 2 })
+  })
+
+  it('показывает сохранённый финал без повторного запуска часов и очищает статус при новом старте', () => {
+    const { session, workers } = setup()
+    const options = { seed: 'eyra', stock: null }
+    session.start(options, false)
+    const saved = { kind: 'restored', tick: 18000 } as const
+    workers[0].reply({ type: 'save', sessionId: 1, save: saved })
+    workers[0].reply({ type: 'ready', sessionId: 1, map, snapshot: snapshot(18000) })
+    expect(session.getState()).toMatchObject({ status: 'finished', paused: true, save: saved })
+    expect(workers[0].terminated).toBe(true)
+    session.togglePause()
+    expect(workers[0].commands).toHaveLength(1)
+    session.start(options, false, true)
+    expect(workers[1].commands[0]).toMatchObject({ sessionId: 2, fresh: true })
+    workers[1].reply({ type: 'save', sessionId: 1, save: saved })
+    expect(session.getState().save).toBeUndefined()
+    workers[1].reply({ type: 'ready', sessionId: 2, map, snapshot: snapshot(0) })
+    workers[1].reply({ type: 'save', sessionId: 2, save: { kind: 'warning', message: 'Нет места' } })
+    session.togglePause()
+    expect(session.getState()).toMatchObject({ status: 'ready', paused: false, save: { kind: 'warning' } })
+  })
+
   it('запускает обычную игру и демонстрацию на паузе с их скоростями', () => {
     const { session, workers } = setup()
     session.start({ seed: 'other', stock: null }, false)

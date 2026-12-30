@@ -19,7 +19,7 @@ import type { PlaceFrame, Snapshot } from './sim/protocol'
 import { yearsLeft } from './sim/time'
 import { archiveSnapshot, historyTime, type HistoryPlace, type HistorySelection } from './ui/historyView'
 import { Logo, OrbitHud } from './ui/OrbitHud'
-import { createSession, readSession, sessionUrl, type SessionOptions } from './ui/session'
+import { createSession, formatTime, readSession, sessionUrl, type SessionOptions } from './ui/session'
 import { crossingStart, PlaybackControls } from './ui/Timeline'
 import { WorldMarkers, type MarkerElements } from './ui/WorldMarkers'
 import { returnToOrbit, useView } from './ui/view'
@@ -64,7 +64,7 @@ export default function App() {
     () => new Worker(new URL('./sim/world.worker.ts', import.meta.url), { type: 'module' }),
     readSession(window.location.href),
   ))
-  const { options, status, world, snapshot, paused, speed, error } = useSyncExternalStore(session.subscribe, session.getState)
+  const { options, status, world, snapshot, paused, speed, error, save } = useSyncExternalStore(session.subscribe, session.getState)
   const { seed, stock } = options
   const [Scene, setScene] = useState<NamedExoticComponent<SceneProps>>()
   const [moduleFailed, setModuleFailed] = useState(false)
@@ -72,6 +72,7 @@ export default function App() {
   const graphicsBlocked = useRef(true)
   const [attempt, setAttempt] = useState(0)
   const [copied, setCopied] = useState<string>()
+  const [unconfirmedCheckpoint, setUnconfirmedCheckpoint] = useState<string>()
   const copyRevision = useRef(0)
   const [history, setHistory] = useState<HistorySelection | null>(null)
   const historyActive = useRef(false)
@@ -90,14 +91,14 @@ export default function App() {
     setGraphics(next)
   }, [updateVisibility])
 
-  const restart = useCallback((next: SessionOptions) => {
+  const restart = useCallback((next: SessionOptions, fresh = false) => {
     copyRevision.current += 1
     setCopied(undefined)
     historyActive.current = false
     historyTrigger.current = null
     setHistory(null)
     returnToOrbit()
-    session.start(next, document.hidden || graphicsBlocked.current)
+    session.start(next, document.hidden || graphicsBlocked.current, fresh)
   }, [session])
 
   useEffect(() => {
@@ -110,15 +111,21 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    restart(readSession(window.location.href))
-    function restoreHistory() {
-      restart(readSession(window.location.href))
+    function restoreSession() {
+      const url = new URL(window.location.href)
+      const next = readSession(url.href)
+      if (next.stock === null && !url.searchParams.get('seed')) {
+        url.searchParams.set('seed', next.seed)
+        window.history.replaceState(window.history.state, '', url.href)
+      }
+      restart(next)
     }
-    window.addEventListener('popstate', restoreHistory)
+    restoreSession()
+    window.addEventListener('popstate', restoreSession)
     document.addEventListener('visibilitychange', updateVisibility)
     return () => {
       copyRevision.current += 1
-      window.removeEventListener('popstate', restoreHistory)
+      window.removeEventListener('popstate', restoreSession)
       document.removeEventListener('visibilitychange', updateVisibility)
       session.dispose()
     }
@@ -137,10 +144,10 @@ export default function App() {
     setAttempt(value => value + 1)
   }
 
-  function changeSession(next: SessionOptions) {
+  function changeSession(next: SessionOptions, fresh = false) {
     const nextUrl = sessionUrl(window.location.href, next)
     if (window.location.href !== nextUrl) window.history.pushState(null, '', nextUrl)
-    restart(next)
+    restart(next, fresh)
   }
 
   function alternateOutcome() {
@@ -150,7 +157,7 @@ export default function App() {
   function newWorld() {
     const random = crypto.getRandomValues(new Uint32Array(2))
     const nextSeed = Array.from(random, value => value.toString(36).padStart(7, '0')).join('')
-    changeSession({ seed: nextSeed, stock: null })
+    changeSession({ seed: nextSeed, stock: null }, true)
   }
 
   async function copyLink() {
@@ -214,6 +221,26 @@ export default function App() {
   const showScene = Scene && world && (graphics === 'ready' || graphics === 'lost')
   const loading = status === 'loading' || graphics === 'checking' || !Scene
   const year = yearsLeft((browsingHistory ? historicalSnapshot?.tick : snapshot?.tick) ?? (stock === null ? 0 : crossingStart))
+  const atCheckpoint = snapshot && (status === 'finished' || (status === 'ready' && paused))
+  const saveWarning = save?.kind === 'warning' ? save.message : undefined
+  const confirmedSave = atCheckpoint && save && save.kind !== 'warning' && save.tick === snapshot.tick ? save : undefined
+  const pendingCheckpoint = stock === null && world && atCheckpoint && snapshot.tick > 0 && !confirmedSave && !saveWarning
+    ? `${world.id}:${snapshot.tick}`
+    : undefined
+  const awaitingSave = status === 'ready' ? pendingCheckpoint : undefined
+
+  useEffect(() => {
+    if (!awaitingSave) return
+    const timer = window.setTimeout(() => setUnconfirmedCheckpoint(awaitingSave), 6_000)
+    return () => window.clearTimeout(timer)
+  }, [awaitingSave])
+
+  const saveWaitEnded = status === 'finished' || unconfirmedCheckpoint === pendingCheckpoint
+  const saveMessage = confirmedSave
+    ? `${confirmedSave.kind === 'restored' ? 'Партия восстановлена' : 'Сохранено'} · ${formatTime(confirmedSave.tick)}`
+    : pendingCheckpoint
+      ? saveWaitEnded ? 'Сохранение не подтверждено.' : 'Сохранение…'
+      : ''
 
   return (
     <main className={styles.app} ref={viewportRef} data-focused={selected !== null || browsingHistory}
@@ -250,8 +277,14 @@ export default function App() {
         historicalTime={browsingHistory && historyFrame ? historyTime(historyFrame.tick) : undefined}
         onToggle={session.togglePause}
         onSpeed={session.setSpeed}
-        onRestart={() => restart(options)}
+        onRestart={() => restart(options, true)}
         onAlternate={alternateOutcome}
+        saveStatus={stock === null && (
+          <div className={styles.saveStatus}>
+            {saveWarning && <div className={styles.saveWarning} role="alert" tabIndex={0}>{saveWarning}</div>}
+            <div role="status">{saveWarning ? '' : saveMessage}</div>
+          </div>
+        )}
       />
 
       {showScene && (
@@ -279,7 +312,7 @@ export default function App() {
                 select: tick => setHistory(current => current && { ...current, tick }),
                 navigate: (place, tick) => setHistory({ place, tick }),
               } : undefined}
-              onRestart={() => restart(options)} onAlternate={alternateOutcome}
+              onRestart={() => restart(options, true)} onAlternate={alternateOutcome}
             />
           </Fragment>
         </div>

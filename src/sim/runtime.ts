@@ -1,9 +1,15 @@
 import { advance, snapshotOf } from './engine'
 import type { SimState } from './engine'
-import type { Command, Reply, Speed } from './protocol'
+import type { Command, RuntimeReply, Speed } from './protocol'
 import { tickMicros } from './time'
 
 type Start = Extract<Command, { type: 'start' }>
+
+export interface RuntimeCheckpoint {
+  state: SimState
+  /** Elapsed simulation time within the current tick, already scaled by speed. */
+  carryMicros: number
+}
 
 interface Session {
   state: SimState
@@ -14,7 +20,7 @@ interface Session {
   carry: number
 }
 
-export function createRuntime(createGame: (start: Start) => SimState, send: (reply: Reply) => void) {
+export function createRuntime(createGame: (start: Start) => SimState, send: (reply: RuntimeReply) => void) {
   let latestSessionId = -Infinity
   let session: Session | undefined
 
@@ -77,15 +83,18 @@ export function createRuntime(createGame: (start: Start) => SimState, send: (rep
     }
   }
 
-  function command(message: Command, now: number) {
+  function command(message: Command, now: number, restored?: RuntimeCheckpoint) {
     if (message.type === 'start') {
       if (message.sessionId <= latestSessionId) return
       latestSessionId = message.sessionId
       session = undefined
       try {
-        const state = createGame(message)
-        session = { state, speed: message.speed, paused: message.paused, hidden: message.hidden, lastUpdate: Math.round(now * 1000), carry: 0 }
-        send({ type: 'ready', sessionId: latestSessionId, map: state.map, snapshot: snapshotOf(state) })
+        const state = restored?.state ?? createGame(message)
+        session = {
+          state, speed: message.speed, paused: message.paused, hidden: message.hidden,
+          lastUpdate: Math.round(now * 1000), carry: restored?.carryMicros ?? 0,
+        }
+        send({ type: 'ready', sessionId: latestSessionId, map: state.geography ?? state.map, snapshot: snapshotOf(state) })
       } catch (error) {
         reportError(error)
       }
@@ -108,5 +117,11 @@ export function createRuntime(createGame: (start: Start) => SimState, send: (rep
     }
   }
 
-  return { command, update }
+  function current(): RuntimeCheckpoint | undefined {
+    if (!session) return
+    const { state, carry } = session
+    return { state, carryMicros: state.tick < state.endTick ? carry : 0 }
+  }
+
+  return { command, update, current }
 }

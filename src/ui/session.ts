@@ -1,6 +1,6 @@
 import type { RefObject } from 'react'
-import type { Command, Reply, Snapshot, Speed } from '../sim/protocol'
-import { tickMicros } from '../sim/time'
+import type { Command, Reply, SaveStatus, Snapshot, Speed } from '../sim/protocol'
+import { finalTick, tickMicros } from '../sim/time'
 import type { WorldMap } from '../world/types'
 
 export type SessionOptions = { seed: string; stock: 80 | 10 | null }
@@ -56,6 +56,7 @@ export interface SessionState {
   speed: Speed
   paused: boolean
   error?: string
+  save?: SaveStatus
   world?: ReadyWorld
   snapshot?: Snapshot
 }
@@ -66,6 +67,8 @@ export function createSession(
 ) {
   const listeners = new Set<() => void>()
   let sessionId = 0
+  let pauseId = 0
+  let pendingPause: number | undefined
   let worker: SessionWorker | undefined
   let hidden = false
   let state: SessionState = initialState(initial)
@@ -108,6 +111,15 @@ export function createSession(
 
   function receive(reply: Reply) {
     if (reply.sessionId !== sessionId) return
+    if (reply.type === 'save') {
+      // The same whole tick may have been saved earlier with a smaller remainder.
+      if (reply.save.kind !== 'warning') {
+        if (reply.save.tick !== finalTick && pendingPause !== undefined && reply.save.pauseId !== pendingPause) return
+        pendingPause = undefined
+      }
+      publish({ ...state, save: reply.save })
+      return
+    }
     if (reply.type === 'error') {
       fail(reply.message)
       return
@@ -115,7 +127,9 @@ export function createSession(
     let { snapshot } = reply
     if (reply.type === 'ready') {
       if (state.status !== 'loading') return
-      publish({ ...state, status: 'ready', world: { id: sessionId, map: reply.map, playback: { current: snapshot } }, snapshot })
+      const finished = snapshot.tick === finalTick
+      if (finished) release(false)
+      publish({ ...state, status: finished ? 'finished' : 'ready', world: { id: sessionId, map: reply.map, playback: { current: snapshot } }, snapshot })
       return
     }
 
@@ -159,9 +173,11 @@ export function createSession(
     }
   }
 
-  function start(options: SessionOptions, isHidden: boolean) {
+  function start(options: SessionOptions, isHidden: boolean, fresh = false) {
     release(true)
     sessionId += 1
+    pauseId = 0
+    pendingPause = undefined
     hidden = isHidden
     publish({ ...initialState(options), world: state.world })
     try {
@@ -176,7 +192,7 @@ export function createSession(
       current.onmessageerror = () => {
         if (worker === current) fail('Не удалось прочитать ответ симуляции.')
       }
-      post({ type: 'start', sessionId, ...options, speed: state.speed, paused: state.paused, hidden })
+      post({ type: 'start', sessionId, ...options, speed: state.speed, paused: state.paused, hidden, ...(fresh && { fresh }) })
     } catch {
       fail('Не удалось запустить симуляцию.')
     }
@@ -193,8 +209,11 @@ export function createSession(
     togglePause() {
       if (state.status !== 'ready') return
       const paused = !state.paused
-      publish({ ...state, paused, snapshot: state.world?.playback.current ?? state.snapshot })
-      post({ type: paused ? 'pause' : 'resume', sessionId })
+      pendingPause = paused && state.options.stock === null ? ++pauseId : undefined
+      const save = pendingPause && state.save?.kind !== 'warning' ? undefined : state.save
+      publish({ ...state, paused, save, snapshot: state.world?.playback.current ?? state.snapshot })
+      post(paused ? { type: 'pause', sessionId, ...(pendingPause && { pauseId: pendingPause }) }
+        : { type: 'resume', sessionId })
     },
     setSpeed(speed: Speed) {
       if (state.status !== 'ready' || state.speed === speed) return
