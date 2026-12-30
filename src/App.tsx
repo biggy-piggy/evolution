@@ -1,44 +1,47 @@
 import {
   Component,
   Fragment,
+  memo,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
-  useTransition,
+  useSyncExternalStore,
+  type ComponentProps,
+  type NamedExoticComponent,
   type ReactNode,
 } from 'react'
 import { canRender } from './graphics'
+import { yearsLeft } from './sim/time'
 import { Logo, OrbitHud } from './ui/OrbitHud'
+import { createSession, readSession, sessionUrl, type SessionOptions } from './ui/session'
+import { crossingStart, PlaybackControls } from './ui/Timeline'
 import { WorldMarkers, type MarkerElements } from './ui/WorldMarkers'
 import { returnToOrbit, useView } from './ui/view'
 import { worldName } from './ui/worldName'
 import styles from './App.module.css'
 
-const originalSeed = 'eyra'
-type SceneModule = typeof import('./ui/WorldScene')
+const originalWorld = { seed: 'eyra', stock: null } as const
+const crossing = { seed: 'eyra', stock: 80 } as const
+const years = new Intl.NumberFormat('ru')
+type SceneProps = ComponentProps<typeof import('./ui/WorldScene').WorldScene>
+const MapMarkers = memo(WorldMarkers)
+
 type GraphicsStatus = 'checking' | 'unavailable' | 'ready' | 'lost'
 
-function seedFromUrl() {
-  return new URL(window.location.href).searchParams.get('seed') || originalSeed
-}
-
-function worldUrl(seed: string) {
-  const url = new URL(window.location.href)
-  url.searchParams.set('seed', seed)
-  return url.href
-}
-
-class GraphicsBoundary extends Component<{ children: ReactNode; fallback: ReactNode }> {
+class GraphicsBoundary extends Component<{ children: ReactNode; onError: () => void }> {
   state = { failed: false }
 
   static getDerivedStateFromError() {
     return { failed: true }
   }
 
+  componentDidCatch() {
+    this.props.onError()
+  }
+
   render() {
-    return this.state.failed ? this.props.fallback : this.props.children
+    return this.state.failed ? null : this.props.children
   }
 }
 
@@ -52,74 +55,95 @@ function Feedback({ children, onRetry }: { children: ReactNode; onRetry: () => v
 }
 
 export default function App() {
-  const [seed, setSeed] = useState(seedFromUrl)
-  const [scene, setScene] = useState<SceneModule>()
+  const [session] = useState(() => createSession(
+    () => new Worker(new URL('./sim/world.worker.ts', import.meta.url), { type: 'module' }),
+    readSession(window.location.href),
+  ))
+  const { options, status, world, snapshot, paused, speed, error } = useSyncExternalStore(session.subscribe, session.getState)
+  const { seed, stock } = options
+  const [Scene, setScene] = useState<NamedExoticComponent<SceneProps>>()
   const [moduleFailed, setModuleFailed] = useState(false)
   const [graphics, setGraphics] = useState<GraphicsStatus>('checking')
+  const graphicsBlocked = useRef(true)
   const [attempt, setAttempt] = useState(0)
   const [copied, setCopied] = useState<string>()
   const copyRevision = useRef(0)
-  const [pending, startTransition] = useTransition()
   const markers = useRef<MarkerElements>({ viewport: null, camps: new Map(), stems: new Map(), line: null, event: null, layoutVersion: 0 })
   const selected = useView(state => state.selected)
-  const world = useMemo(() => scene?.generateWorld(seed), [scene, seed])
-  const Scene = scene?.WorldScene
+
+  const updateVisibility = useCallback(() => {
+    session.setHidden(document.hidden || graphicsBlocked.current)
+  }, [session])
+
+  const updateGraphics = useCallback((next: GraphicsStatus) => {
+    graphicsBlocked.current = next !== 'ready'
+    updateVisibility()
+    setGraphics(next)
+  }, [updateVisibility])
+
+  const restart = useCallback((next: SessionOptions) => {
+    copyRevision.current += 1
+    setCopied(undefined)
+    returnToOrbit()
+    session.start(next, document.hidden || graphicsBlocked.current)
+  }, [session])
 
   useEffect(() => {
     let active = true
     import('./ui/WorldScene').then(
-      module => { if (active) setScene(module) },
+      module => { if (active) setScene(memo<SceneProps>(module.WorldScene)) },
       () => { if (active) setModuleFailed(true) },
     )
     return () => { active = false }
   }, [])
 
   useEffect(() => {
-    setGraphics(canRender(document.createElement('canvas')) ? 'ready' : 'unavailable')
-  }, [attempt])
-
-  useEffect(() => {
+    restart(readSession(window.location.href))
     function restoreHistory() {
-      copyRevision.current += 1
-      setSeed(seedFromUrl())
-      setCopied(undefined)
-      returnToOrbit()
+      restart(readSession(window.location.href))
     }
     window.addEventListener('popstate', restoreHistory)
+    document.addEventListener('visibilitychange', updateVisibility)
     return () => {
       copyRevision.current += 1
       window.removeEventListener('popstate', restoreHistory)
+      document.removeEventListener('visibilitychange', updateVisibility)
+      session.dispose()
     }
-  }, [])
+  }, [restart, session, updateVisibility])
+
+  useEffect(() => {
+    updateGraphics(canRender(document.createElement('canvas')) ? 'ready' : 'unavailable')
+  }, [attempt, updateGraphics])
 
   const onContextChange = useCallback((lost: boolean) => {
-    setGraphics(lost ? 'lost' : 'ready')
-  }, [])
+    updateGraphics(lost ? 'lost' : 'ready')
+  }, [updateGraphics])
 
   function retryGraphics() {
-    setGraphics('checking')
+    updateGraphics('checking')
     setAttempt(value => value + 1)
   }
 
-  function changeSeed(next: string) {
-    copyRevision.current += 1
-    const nextUrl = worldUrl(next)
+  function changeSession(next: SessionOptions) {
+    const nextUrl = sessionUrl(window.location.href, next)
     if (window.location.href !== nextUrl) window.history.pushState(null, '', nextUrl)
-    setCopied(undefined)
-    startTransition(() => {
-      returnToOrbit()
-      setSeed(next)
-    })
+    restart(next)
+  }
+
+  function alternateOutcome() {
+    changeSession({ ...crossing, stock: stock === 80 ? 10 : 80 })
   }
 
   function newWorld() {
     const random = crypto.getRandomValues(new Uint32Array(2))
-    changeSeed(Array.from(random, value => value.toString(36).padStart(7, '0')).join(''))
+    const nextSeed = Array.from(random, value => value.toString(36).padStart(7, '0')).join('')
+    changeSession({ seed: nextSeed, stock: null })
   }
 
   async function copyLink() {
     const request = ++copyRevision.current
-    const url = worldUrl(seed)
+    const url = sessionUrl(window.location.href, options)
     try {
       await navigator.clipboard.writeText(url)
       if (request === copyRevision.current) setCopied('Ссылка скопирована')
@@ -130,27 +154,29 @@ export default function App() {
     }
   }
 
-  const graphicsError = (
-    <Feedback onRetry={retryGraphics}>
-      Не удалось запустить WebGL 2. Проверьте аппаратное ускорение в настройках браузера.
-    </Feedback>
-  )
-  const loading = graphics === 'checking' || (!scene && !moduleFailed && graphics !== 'unavailable')
   const viewportRef = useCallback((node: HTMLElement | null) => { markers.current.viewport = node }, [])
-  const eventRef = useCallback((node: HTMLElement | null) => { markers.current.event = node }, [])
+  const eventRef = useCallback((node: HTMLElement | null) => {
+    markers.current.event = node
+    markers.current.layoutVersion += 1
+  }, [])
+
+  const showScene = Scene && world && (graphics === 'ready' || graphics === 'lost')
+  const loading = status === 'loading' || graphics === 'checking' || !Scene
+  const year = yearsLeft(snapshot?.tick ?? (stock === null ? 0 : crossingStart))
 
   return (
-    <main className={styles.app} ref={viewportRef} data-focused={selected !== null}>
+    <main className={styles.app} ref={viewportRef} data-focused={selected !== null} data-crossing={stock !== null}>
       <div className={styles.dawn} aria-hidden="true" />
       <header className={styles.header}>
         <div className={styles.identity} data-marker-obstacle>
           <Logo />
           <h1>{worldName(seed)}</h1>
-          <p>500 000 лет назад</p>
+          <p>{year ? `${years.format(year)} лет назад` : 'Настоящее время'}</p>
         </div>
         <div className={styles.actions} data-marker-obstacle>
-          <button type="button" className={styles.control} onClick={newWorld} disabled={pending}>Новый мир</button>
-          <button type="button" className={styles.control} onClick={() => void copyLink()} disabled={pending} aria-label="Скопировать ссылку с seed">
+          {stock === null && <button type="button" className={styles.control} onClick={() => changeSession(crossing)}>Переправа</button>}
+          <button type="button" className={styles.control} onClick={newWorld}>Новый мир</button>
+          <button type="button" className={styles.control} onClick={() => void copyLink()} aria-label="Скопировать ссылку с seed">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
               <path d="M10 14a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m0 12-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0" />
             </svg>
@@ -160,18 +186,38 @@ export default function App() {
         </div>
       </header>
 
-      {Scene && world && (graphics === 'ready' || graphics === 'lost') && (
-        <GraphicsBoundary key={attempt} fallback={graphicsError}>
+      <PlaybackControls
+        stock={stock}
+        tick={snapshot?.tick}
+        speed={speed}
+        paused={paused}
+        available={status === 'ready' && graphics === 'ready' && Boolean(Scene)}
+        finished={status === 'finished'}
+        onToggle={session.togglePause}
+        onSpeed={session.setSpeed}
+        onRestart={() => restart(options)}
+        onAlternate={alternateOutcome}
+      />
+
+      {showScene && (
+        <GraphicsBoundary key={attempt} onError={() => updateGraphics('unavailable')}>
           <div className={styles.scene} data-lost={graphics === 'lost'}>
-            <Scene world={world} markers={markers} onContextChange={onContextChange} />
-          </div>
-          <div className={styles.hud} data-lost={graphics === 'lost'}>
-            <Fragment key={world.seed}>
-              <WorldMarkers world={world} elements={markers} selected={selected} />
-              <OrbitHud world={world} eventRef={eventRef} resetSeed={() => changeSeed(originalSeed)} />
-            </Fragment>
+            <Scene world={world.map} playback={world.playback} markers={markers} onContextChange={onContextChange} />
           </div>
         </GraphicsBoundary>
+      )}
+
+      {showScene && status !== 'error' && snapshot && (
+        <div className={styles.hud} data-lost={graphics === 'lost'}>
+          <Fragment key={world.id}>
+            <MapMarkers world={world.map} elements={markers} selected={selected} />
+            <OrbitHud
+              world={world.map} snapshot={snapshot} stock={stock} selected={selected} finished={status === 'finished'}
+              eventRef={eventRef} resetSeed={() => changeSession(originalWorld)}
+              onRestart={() => restart(options)} onAlternate={alternateOutcome}
+            />
+          </Fragment>
+        </div>
       )}
 
       {moduleFailed ? (
@@ -182,8 +228,16 @@ export default function App() {
         <Feedback onRetry={retryGraphics}>
           Браузер потерял контекст WebGL 2. Повторите запуск сцены.
         </Feedback>
-      ) : graphics === 'unavailable' ? graphicsError : loading && (
-        <p className={styles.feedback} role="status">Загрузка сцены…</p>
+      ) : graphics === 'unavailable' ? (
+        <Feedback onRetry={retryGraphics}>
+          Не удалось запустить WebGL 2. Проверьте аппаратное ускорение в настройках браузера.
+        </Feedback>
+      ) : status === 'error' ? (
+        <Feedback onRetry={() => restart(options)}>
+          {error || 'Не удалось рассчитать мир.'}
+        </Feedback>
+      ) : loading && (
+        <p className={styles.feedback} role="status">{status === 'loading' ? 'Подготовка мира…' : 'Загрузка сцены…'}</p>
       )}
     </main>
   )

@@ -177,15 +177,14 @@
   text-align: end;
 }
 
-.tribes,
-.event {
+.tribes {
   position: absolute;
   z-index: 3;
   pointer-events: none;
 }
 
 .tribes {
-  top: clamp(12rem, 29%, 21rem);
+  top: clamp(9rem, 29%, 21rem);
   left: var(--edge);
 }
 
@@ -226,11 +225,13 @@
 }
 
 .tribeButton span {
+  pointer-events: none;
   font-size: clamp(1rem, 2vw, 1.52rem);
   font-weight: 550;
 }
 
 .tribeButton svg {
+  pointer-events: none;
   width: clamp(1.5rem, 2.4vw, 2.16rem);
   height: auto;
   flex: none;
@@ -296,9 +297,7 @@
 }
 
 .event {
-  top: 28%;
-  right: var(--edge);
-  width: clamp(10rem, 18vw, 18rem);
+  min-width: 0;
   text-shadow: 0 2px 8px #030a10, 0 1px 3px #030a10;
 }
 
@@ -341,12 +340,17 @@
 }
 
 .campDetails dt {
+  min-width: min-content;
   color: var(--muted);
+  overflow-wrap: normal;
 }
 
 .campDetails dd {
+  min-width: 0;
   margin: 0;
   text-align: right;
+  overflow-wrap: anywhere;
+  hyphens: auto;
 }
 
 .footer {
@@ -461,7 +465,7 @@
 @media (max-width: 900px), (max-aspect-ratio: 6/5) {
   .app {
     display: grid;
-    grid-template-rows: auto auto minmax(250px, 1fr) auto auto;
+    grid-template-rows: auto auto minmax(250px, 1fr) auto auto auto;
     background:
       radial-gradient(ellipse at 19% 34%, #ba6a3830, transparent 14rem),
       radial-gradient(ellipse at 51% 45%, #16304c 0%, #091a26 38%, #041017 65%);
@@ -536,13 +540,6 @@
   }
 
   .event {
-    position: relative;
-    top: auto;
-    right: auto;
-    grid-row: 4;
-    width: auto;
-    min-width: 0;
-    margin: 0 var(--edge);
     padding: 0.75rem 0.85rem;
     border-radius: 0.55rem;
     background: #06121cd9;
@@ -566,7 +563,7 @@
   .footer {
     position: relative;
     inset: auto;
-    grid-row: 5;
+    grid-row: 6;
     grid-template-columns: minmax(0, 1fr) max-content;
     gap: 0.5rem 0.9rem;
     margin: 0.7rem var(--edge) 1rem;
@@ -772,19 +769,8 @@
     column-gap: 0.65rem;
   }
 
-  .event {
-    position: absolute;
-    top: 24%;
-    right: var(--edge);
-    width: clamp(8.7rem, 23vw, 12.5rem);
-    padding: 0;
-    margin: 0;
-    background: transparent;
-  }
-
   .event[data-camp='true'] {
     display: block;
-    padding: 0.45rem;
     background: #06121cd9;
   }
 
@@ -851,5 +837,536 @@
 
   .cameraControls {
     align-self: end;
+  }
+}
+
+.transport {
+  position: absolute;
+  z-index: 4;
+  inset: auto var(--edge) clamp(4.6rem, 10vh, 6rem);
+  display: flex;
+  pointer-events: none;
+}
+
+.transportInner,
+.transportClock,
+.playbackButtons,
+.replayButtons,
+.speeds {
+  display: flex;
+  align-items: center;
+}
+
+.transportInner {
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  max-width: 100%;
+  padding: 0.22rem;
+  border: 1px solid #e6d4ad3d;
+  border-radius: 0.6rem;
+  background: #05131cee;
+  box-shadow: 0 8px 26px #02070c45;
+  font-size: 0.86rem;
+  pointer-events: auto;
+}
+
+.transportClock {
+  gap: 0.35rem;
+  padding-inline: 0.65rem 0.25rem;
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.transportClock [role='timer'] {
+  font-size: 1.13em;
+  font-weight: 650;
+}
+
+.timeLimit,
+.finished {
+  color: var(--muted);
+}
+
+.finished {
+  padding: 0.2rem 0.65rem;
+}
+
+.transport .control {
+  padding-inline: 0.6rem;
+  border-color: transparent;
+  background: transparent;
+  white-space: nowrap;
+}
+
+.transport .control:hover {
+  border-color: #e6d4ad55;
+  background: #18303a;
+}
+
+.transport .playButton {
+  min-width: 5.85rem;
+  border-color: #e6b96d62;
+  background: #483822;
+  color: #ffdda1;
+  font-weight: 650;
+}
+
+.speeds {
+  gap: 0.12rem;
+  margin-inline-start: 0.35rem;
+}
+
+.speeds button {
+  min-width: 44px;
+  padding: 0.2rem 0.25rem;
+  border: 1px solid transparent;
+  border-radius: 0.35rem;
+  background: transparent;
+  color: var(--muted);
+}
+
+.speeds button:is([aria-pressed='true'], :hover) {
+  border-color: #e6b96d62;
+  background: #6246264d;
+  color: var(--gold);
+}
+
+.storyRail {
+  position: absolute;
+  top: 28%;
+  right: var(--edge);
+  z-index: 3;
+  width: clamp(12rem, 19vw, 21rem);
+  max-height: max(9rem, calc(72dvh - 8.25rem));
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  scrollbar-color: #af976d #092031;
+  scrollbar-width: thin;
+}
+
+.storyRail .event + .event {
+  margin-top: 0.7rem;
+}
+
+.storyRail .event h2 {
+  line-height: 1.04;
+  overflow-wrap: anywhere;
+}
+
+.storyRail .event .scenarioHint,
+.storyRail .event .campReason {
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.event .campReason {
+  grid-column: 1 / -1;
+  margin-bottom: 0.65rem;
+}
+
+.participants,
+.causes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.45rem;
+  margin-top: 0.75rem;
+}
+
+.participants button,
+.causes button,
+.chronicle button {
+  border: 1px solid #e6d4ad3d;
+  border-radius: 0.4rem;
+  background: #071824ec;
+  color: #f7edde;
+  font-size: 0.86rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.participant {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.65rem;
+}
+
+.participant svg {
+  width: 1.12rem;
+  color: var(--tribe-color);
+}
+
+.causes span {
+  width: 100%;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.causes button {
+  padding: 0.35rem 0.65rem;
+}
+
+.chronicle {
+  margin-top: 0.75rem;
+  border-top: 1px solid #e6d4ad55;
+  background: #041017df;
+}
+
+.chronicle summary {
+  min-height: 44px;
+  padding: 0.75rem 0.5rem;
+  color: var(--gold);
+  cursor: pointer;
+}
+
+.chronicle summary:focus-visible,
+.storyRail:focus-visible,
+.event h2:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+}
+
+.chronicle summary span {
+  margin-inline-start: 0.3rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chronicle ol {
+  display: grid;
+  gap: 0.28rem;
+  max-height: 13rem;
+  margin: 0;
+  padding: 0.25rem;
+  overflow: auto;
+  list-style: none;
+}
+
+.chronicle li button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  width: 100%;
+  gap: 0.65rem;
+  padding: 0.3rem 0.5rem;
+}
+
+.chronicle time {
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
+}
+
+.chronicle .backToLive {
+  margin: 0 0.25rem 0.4rem;
+  padding-inline: 0.5rem;
+}
+
+.participants button:is(:hover, [aria-pressed='true']),
+.causes button:hover,
+.chronicle button:is(:hover, [aria-pressed='true']) {
+  border-color: var(--gold);
+  background: #18303a;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.epochs::before {
+  background: linear-gradient(90deg, var(--gold) var(--epoch-progress), #c4cbd089 var(--epoch-progress));
+}
+
+.epochs button[data-past='true']::before {
+  background: var(--gold);
+}
+
+.epochs button[aria-current='time'] {
+  color: var(--gold);
+}
+
+.epochs button[aria-current='time']::before {
+  transform: rotate(45deg);
+  border-radius: 0.07rem;
+  background: var(--gold);
+  box-shadow: 0 0 0.65rem #f5b25d80;
+}
+
+.epochs button[aria-pressed='true'] {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.app[data-crossing='true'] .dawn {
+  display: none;
+}
+
+@media (max-width: 900px), (max-aspect-ratio: 6/5) {
+  .transport {
+    position: relative;
+    inset: auto;
+    grid-row: 4;
+    margin: 0.4rem var(--edge);
+  }
+
+  .transportInner {
+    gap: 0.2rem 0.35rem;
+  }
+
+  .storyRail {
+    position: relative;
+    inset: auto;
+    grid-row: 5;
+    width: auto;
+    margin: 0.45rem var(--edge) 0;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .chronicle {
+    padding-inline: 0.45rem;
+    border-radius: 0.4rem;
+  }
+
+  .epochs::before,
+  .epochs::after {
+    background: #c4cbd089;
+  }
+}
+
+@media (max-width: 520px) {
+  .transportInner {
+    width: 100%;
+  }
+
+  .transportClock {
+    flex-grow: 1;
+    font-size: 0.75rem;
+  }
+
+  .transport .playButton {
+    min-width: 4.65rem;
+    gap: 0.25rem;
+    font-size: 0.8rem;
+  }
+
+  .transport .playButton svg {
+    width: 0.9rem;
+  }
+}
+
+.footerOptions {
+  display: contents;
+}
+
+.footerOptions .replayButtons,
+.cameraControls .moreButton {
+  display: none;
+}
+
+@media (max-width: 520px), (orientation: landscape) and (max-height: 530px) and (max-width: 900px) {
+  .transport .replayButtons[data-inline='true'] {
+    display: none;
+  }
+
+  .cameraControls .moreButton {
+    display: block;
+    padding-inline: 0.65rem;
+    color: var(--gold);
+    font-size: 0.83rem;
+  }
+
+  .footerOptions {
+    display: none;
+  }
+
+  .footerOptions[data-open='true'] {
+    display: grid;
+    gap: 0.5rem;
+    justify-items: start;
+    padding: 0.55rem;
+    border: 1px solid #e6d4ad55;
+    border-radius: 0.55rem;
+    background: #071824f7;
+    pointer-events: auto;
+  }
+
+  .footerOptions .replayButtons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+
+  .footerOptions .epochs {
+    grid-area: auto;
+    width: 100%;
+  }
+}
+
+@media (max-width: 520px) and (orientation: portrait) {
+  .app {
+    grid-template-rows: auto auto minmax(max(250px, calc(70dvh - 12.5rem)), 1fr) auto auto auto;
+  }
+
+  .footer {
+    grid-row: 5;
+    grid-template-columns: minmax(0, 1fr);
+    margin-block: 0.2rem 0.35rem;
+  }
+
+  .storyRail {
+    grid-row: 6;
+    margin-bottom: 0.85rem;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 530px) and (max-width: 900px) {
+  .app {
+    --side-panel-width: clamp(8.7rem, 24vw, 11rem);
+  }
+
+  .transport {
+    position: absolute;
+    top: 3.8rem;
+    right: var(--edge);
+    bottom: auto;
+    left: auto;
+    margin: 0;
+    width: var(--side-panel-width);
+    max-width: none;
+  }
+
+  .transportInner {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    width: 100%;
+    gap: 0;
+    padding: 0.15rem;
+    font-size: 0.8rem;
+  }
+
+  .transportClock {
+    padding: 0 0 0 0.3rem;
+  }
+
+  .transportClock .timeLimit,
+  .transport .playButton svg {
+    display: none;
+  }
+
+  .playbackButtons {
+    display: contents;
+  }
+
+  .transport .playButton {
+    min-width: 0;
+    padding-inline: 0.45rem;
+  }
+
+  .speeds {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+    gap: 0;
+    margin: 0;
+  }
+
+  .speeds button {
+    flex-grow: 1;
+    min-width: 0;
+  }
+
+  .finished {
+    grid-column: 1 / -1;
+    padding: 0.25rem 0.3rem;
+  }
+
+  .storyRail {
+    position: absolute;
+    top: 9.9rem;
+    right: var(--edge);
+    left: auto;
+    width: var(--side-panel-width);
+    max-height: max(5.5rem, calc(100dvh - 10.65rem));
+    margin: 0;
+    overflow: auto;
+  }
+
+  .storyRail .event {
+    padding: 0.25rem 0.2rem;
+    background: transparent;
+  }
+
+  .storyRail .event h2 {
+    font-size: clamp(1.38rem, 3.2vw, 1.85rem);
+  }
+
+  .storyRail .event[data-camp='true'] {
+    padding: 0.45rem;
+    background: #06121cd9;
+  }
+
+  .footerOptions[data-open='true'] {
+    position: absolute;
+    z-index: 1;
+    bottom: calc(100% + 0.3rem);
+    left: 0;
+    width: min(28rem, calc(100% - var(--side-panel-width) - 0.75rem));
+  }
+
+  .footerOptions .epochs span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 530px) and (max-width: 730px) {
+  .tribes ul {
+    grid-template-columns: repeat(2, max-content);
+    column-gap: 0.35rem;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 530px) and (min-width: 780px) and (max-width: 900px) {
+  .footerOptions:not([data-open='true']) {
+    display: contents;
+  }
+
+  .footerOptions:not([data-open='true']) .replayButtons,
+  .footerOptions:not([data-open='true']) .epochs {
+    display: none;
+  }
+
+  .footerOptions:not([data-open='true']) .restoreEyra {
+    grid-column: 3;
+  }
+}
+
+@media (min-width: 901px) and (max-height: 620px) {
+  .transport {
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 350px) and (orientation: portrait) {
+  .header {
+    gap: 0.5rem;
+    padding-top: 0.75rem;
+  }
+
+  .tribes {
+    margin-top: 0.55rem;
   }
 }

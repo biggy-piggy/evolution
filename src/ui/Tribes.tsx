@@ -1,6 +1,7 @@
-import type { CSSProperties } from 'react'
+import type { CSSProperties, Ref } from 'react'
+import type { Community } from '../sim/protocol'
 import { tribes, type CampStart, type TribeId } from '../world/types'
-import { selectTribe, useView } from './view'
+import { selectTribe } from './view'
 import styles from '../App.module.css'
 
 export function TribeGlyph({ id }: { id: TribeId }) {
@@ -19,12 +20,16 @@ export function TribeGlyph({ id }: { id: TribeId }) {
   )
 }
 
-export default function Tribes({ starts }: { starts: readonly CampStart[] }) {
-  const selected = useView(state => state.selected)
-  const ids = (Object.keys(tribes) as TribeId[]).filter(id => starts.some(start => start.tribeId === id))
+export default function Tribes({ starts, communities, selected, panelRef }: {
+  starts: readonly CampStart[]
+  communities: readonly Community[]
+  selected: TribeId | null
+  panelRef: Ref<HTMLElement>
+}) {
+  const ids = (Object.keys(tribes) as TribeId[]).filter(id => starts.some(start => start.tribeId === id) || communities.some(community => community.tribeId === id))
 
   return (
-    <section className={styles.tribes} data-marker-obstacle role="group" aria-labelledby="tribes-title">
+    <section ref={panelRef} className={styles.tribes} data-marker-obstacle role="group" aria-labelledby="tribes-title">
       <h2 id="tribes-title">Племена</h2>
       {ids.length ? (
         <ul>

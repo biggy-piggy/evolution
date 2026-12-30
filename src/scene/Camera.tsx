@@ -3,7 +3,8 @@ import { useLayoutEffect, useMemo, useRef } from 'react'
 import { MathUtils, Quaternion, Spherical, Vector3 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { useView } from '../ui/view'
-import type { Cell, WorldMap } from '../world/types'
+import type { WorldMap } from '../world/types'
+import type { ScenePlayback } from './playback'
 
 export const orbitFov = 36
 const fieldSlope = Math.tan(MathUtils.degToRad(orbitFov / 2))
@@ -18,24 +19,48 @@ function orbitShot(distance: number): CameraShot {
   return { position: new Vector3(0, 0, distance), aim: new Vector3() }
 }
 
-function campShot(cell: Cell, minimumRadius: number): CameraShot {
-  const normal = new Vector3(...cell.direction)
-  const ground = normal.clone().multiplyScalar(1 + cell.height)
-  const east = new Vector3().crossVectors(up, normal).normalize()
-  const north = new Vector3().crossVectors(normal, east).normalize()
-  const position = ground.clone()
+export function observeManualOrbit(controls: OrbitControls, onManualChange: () => void) {
+  let updating = false
+  function change() {
+    if (!updating) onManualChange()
+  }
+
+  controls.addEventListener('change', change)
+  return {
+    update() {
+      updating = true
+      try {
+        controls.update()
+      } finally {
+        updating = false
+      }
+    },
+    dispose() {
+      controls.removeEventListener('change', change)
+    },
+  }
+}
+
+function campShot(ground: Vector3, minimumRadius: number, follow: {
+  shot: CameraShot; normal: Vector3; east: Vector3; north: Vector3
+}) {
+  const { shot, normal, east, north } = follow
+  normal.copy(ground).normalize()
+  east.crossVectors(up, normal).normalize()
+  north.crossVectors(normal, east).normalize()
+  const position = shot.position.copy(ground)
     .addScaledVector(normal, 0.19)
     .addScaledVector(east, -0.03)
     .addScaledVector(north, -0.27)
 
   if (position.length() < minimumRadius) position.setLength(minimumRadius)
-  const viewAxis = position.clone().sub(ground).normalize()
-  const screenUp = new Vector3().copy(up).addScaledVector(viewAxis, -up.dot(viewAxis)).normalize()
-  const aim = ground.clone().addScaledVector(screenUp, -0.07 * position.distanceTo(ground) * fieldSlope)
-  return { position, aim }
+  normal.subVectors(position, ground).normalize()
+  north.copy(up).addScaledVector(normal, -up.dot(normal)).normalize()
+  shot.aim.copy(ground).addScaledVector(north, -0.07 * position.distanceTo(ground) * fieldSlope)
+  return shot
 }
 
-export function Camera({ world }: { world: WorldMap }) {
+export function Camera({ world, frame }: { world: WorldMap; frame: ScenePlayback }) {
   const camera = useThree(state => state.camera)
   const canvas = useThree(state => state.gl.domElement)
   const { width, height } = useThree(state => state.size)
@@ -44,9 +69,13 @@ export function Camera({ world }: { world: WorldMap }) {
   const orbitRequest = useView(state => state.orbitRequest)
   const zoomRequest = useView(state => state.zoomRequest)
   const controls = useRef<OrbitControls | null>(null)
+  const orbitUpdates = useRef<ReturnType<typeof observeManualOrbit> | null>(null)
   const target = useRef<CameraShot | null>(null)
   const manual = useRef(false)
-  const reducedMotion = useRef(false)
+  const follow = useMemo(() => ({
+    shot: orbitShot(0), last: new Vector3(Infinity, Infinity, Infinity),
+    normal: new Vector3(), east: new Vector3(), north: new Vector3(),
+  }), [])
   const current = useMemo(() => new Vector3(), [])
   const destination = useMemo(() => new Vector3(), [])
   const turn = useMemo(() => new Quaternion(), [])
@@ -64,17 +93,14 @@ export function Camera({ world }: { world: WorldMap }) {
   }, [world])
 
   const aspect = width / Math.max(height, 1)
-  const frame = aspect < 1 ? 0.99 * aspect : MathUtils.lerp(0.99, 0.90, MathUtils.clamp((aspect - 1) / 0.25, 0, 1))
-  const orbitDistance = Math.hypot(bounds.rim, bounds.rim / (fieldSlope * Math.max(frame, 0.01)))
+  const framing = aspect < 1 ? 0.99 * aspect : MathUtils.lerp(0.99, 0.90, MathUtils.clamp((aspect - 1) / 0.25, 0, 1))
+  const orbitDistance = Math.hypot(bounds.rim, bounds.rim / (fieldSlope * Math.max(framing, 0.01)))
   const minimumRadius = bounds.peak + 0.08
   const orbit = useRef(orbitDistance)
   orbit.current = orbitDistance
 
   useLayoutEffect(() => {
     const controller = new OrbitControls(camera, canvas)
-    const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const updatePreference = () => { reducedMotion.current = preference.matches }
-
     controller.enablePan = false
     controller.minDistance = 0.18
     controller.maxDistance = Math.max(12, orbit.current * 1.8)
@@ -105,20 +131,18 @@ export function Camera({ world }: { world: WorldMap }) {
         default: return
       }
       event.preventDefault()
-      stopFlight()
       position.makeSafe()
       camera.position.setFromSpherical(position).add(controller.target)
       controller.update()
     }
 
-    updatePreference()
-    preference.addEventListener('change', updatePreference)
-    controller.addEventListener('start', stopFlight)
+    const updates = observeManualOrbit(controller, stopFlight)
+    orbitUpdates.current = updates
     canvas.addEventListener('keydown', keyDown)
     return () => {
-      controller.removeEventListener('start', stopFlight)
+      updates.dispose()
+      orbitUpdates.current = null
       controller.dispose()
-      preference.removeEventListener('change', updatePreference)
       canvas.removeEventListener('keydown', keyDown)
       controls.current = null
     }
@@ -126,10 +150,9 @@ export function Camera({ world }: { world: WorldMap }) {
 
   useLayoutEffect(() => {
     manual.current = false
-    const start = world.starts.find(item => item.tribeId === selected)
-    const cell = start && world.cells[start.cellId]
-    target.current = cell ? campShot(cell, minimumRadius) : orbitShot(orbit.current)
-  }, [focusRequest, minimumRadius, orbitRequest, selected, world])
+    follow.last.set(Infinity, Infinity, Infinity)
+    target.current = selected ? null : orbitShot(orbit.current)
+  }, [focusRequest, follow, orbitRequest, selected, world])
 
   useLayoutEffect(() => {
     if (controls.current) controls.current.maxDistance = Math.max(12, orbitDistance * 1.8)
@@ -138,8 +161,6 @@ export function Camera({ world }: { world: WorldMap }) {
 
   useLayoutEffect(() => {
     if (!zoomRequest || !controls.current) return
-    manual.current = true
-    target.current = null
     const center = controls.current.target
     camera.position.sub(center).multiplyScalar(zoomRequest.direction === -1 ? 1 / 1.24 : 1.24).add(center)
     controls.current.update()
@@ -149,12 +170,17 @@ export function Camera({ world }: { world: WorldMap }) {
     const controller = controls.current
     if (!controller) return
 
+    const ground = selected && frame.poses.get(selected)?.position
+    if (!manual.current && ground && !follow.last.equals(ground)) {
+      follow.last.copy(ground)
+      target.current = campShot(ground, minimumRadius, follow)
+    }
     const goal = target.current
     const distance = camera.position.length()
     if (!goal) {
       if (distance < minimumRadius) {
         camera.position.setLength(minimumRadius)
-        controller.update()
+        orbitUpdates.current?.update()
       }
       return
     }
@@ -165,7 +191,7 @@ export function Camera({ world }: { world: WorldMap }) {
     const arrived = camera.position.distanceToSquared(goal.position) < 0.000004
       && controller.target.distanceToSquared(goal.aim) < 0.000004
 
-    if (reducedMotion.current || arrived) {
+    if (frame.reducedMotion || arrived) {
       camera.position.copy(goal.position)
       controller.target.copy(goal.aim)
       target.current = null
@@ -176,7 +202,7 @@ export function Camera({ world }: { world: WorldMap }) {
       camera.position.copy(current.applyQuaternion(turn)).multiplyScalar(MathUtils.lerp(distance, radius, step))
       controller.target.lerp(goal.aim, step)
     }
-    controller.update()
+    orbitUpdates.current?.update()
     camera.updateMatrixWorld()
   }, -2)
 
