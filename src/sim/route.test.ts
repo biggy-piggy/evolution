@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { generateWorld } from '../world/generate'
 import { crossingBanks, eyra } from '../../tests/fixtures/eyra'
 import { advance } from './engine'
+import { updateClimate } from './climate'
 import { route } from './route'
 
 it('на стандартной Эйре возвращает путь через перешеек из 33 ячеек и северный обход из 61', () => {
@@ -21,6 +22,25 @@ it('на стандартной Эйре возвращает путь чере�
       expect(map.cells[id].height).toBeGreaterThan(level)
       if (i > 0) expect(map.cells[path[i - 1]].neighbors).toContain(id)
     }
+  }
+})
+
+it.each(['4', '1', 'eyra'])('меняет путь Ару — Нэя после оттепели на карте %s', seed => {
+  const base = generateWorld(seed)
+  const aru = base.starts.find(camp => camp.tribeId === 'aru')!.cellId
+  const neya = base.starts.find(camp => camp.tribeId === 'neya')!.cellId
+  const cold = updateClimate(base, base, 7500).map
+  const warm = updateClimate(base, cold, 15000).map
+  const dryPath = route(cold, aru, neya, false)
+  const warmPath = route(warm, aru, neya, false)
+
+  expect(dryPath).not.toBeNull()
+  if (seed === '4') {
+    expect(warmPath).toBeNull()
+    expect(route(warm, aru, neya, true)?.some(id => warm.cells[id].height <= warm.seaLevel)).toBe(true)
+  } else {
+    expect(warmPath).not.toBeNull()
+    if (seed === 'eyra') expect(warmPath!.length).toBeGreaterThan(dryPath!.length)
   }
 })
 

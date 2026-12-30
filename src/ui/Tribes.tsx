@@ -20,11 +20,12 @@ export function TribeGlyph({ id }: { id: TribeId }) {
   )
 }
 
-export default function Tribes({ starts, communities, selected, panelRef }: {
+export default function Tribes({ starts, communities, selected, panelRef, historical }: {
   starts: readonly CampStart[]
   communities: readonly Community[]
   selected: TribeId | null
   panelRef: Ref<HTMLElement>
+  historical?: boolean
 }) {
   const ids = (Object.keys(tribes) as TribeId[]).filter(id => starts.some(start => start.tribeId === id) || communities.some(community => community.tribeId === id))
 
@@ -34,17 +35,18 @@ export default function Tribes({ starts, communities, selected, panelRef }: {
       {ids.length ? (
         <ul>
           {ids.map(id => (
-            <li key={id}>
-              <button
-                type="button"
-                className={styles.tribeButton}
-                aria-pressed={selected === id}
-                onClick={() => selectTribe(id)}
-                style={{ '--tribe-color': tribes[id].color } as CSSProperties}
-              >
-                <TribeGlyph id={id} />
-                <span>{tribes[id].name}</span>
-              </button>
+            <li key={id} style={{ '--tribe-color': tribes[id].color } as CSSProperties}>
+              {historical ? (
+                <span className={`${styles.tribeButton} ${styles.tribeLegend}`}>
+                  <TribeGlyph id={id} />
+                  <span>{tribes[id].name}</span>
+                </span>
+              ) : (
+                <button type="button" className={styles.tribeButton} aria-pressed={selected === id} onClick={() => selectTribe(id)}>
+                  <TribeGlyph id={id} />
+                  <span>{tribes[id].name}</span>
+                </button>
+              )}
             </li>
           ))}
         </ul>

@@ -6,6 +6,8 @@ import { createPlayback, updatePlayback } from '../scene/playback'
 import { buildTerrain } from '../scene/terrain'
 import type { Snapshot } from '../sim/protocol'
 import type { WorldMap } from '../world/types'
+import { HistoryRoutes } from './HistoryRoutes'
+import type { HistoryPlace } from './historyView'
 import { MarkerProjection } from './MarkerProjection'
 import type { MarkerElements } from './WorldMarkers'
 
@@ -39,6 +41,8 @@ interface WorldSceneProps {
   markers: RefObject<MarkerElements>
   onContextChange: (lost: boolean) => void
   playback: RefObject<Snapshot>
+  historyPlayback: RefObject<Snapshot | null>
+  historyPlace?: HistoryPlace
 }
 
 const mapKeys = new WeakMap<WorldMap, number>()
@@ -53,10 +57,11 @@ function mapKey(world: WorldMap) {
   return key
 }
 
-function SceneContent({ world, markers, playback }: Omit<WorldSceneProps, 'onContextChange'>) {
+function SceneContent({ world, markers, playback, historyPlayback, historyPlace }: Omit<WorldSceneProps, 'onContextChange'>) {
   const terrain = useMemo(() => buildTerrain(world), [world])
   const frame = useMemo(() => createPlayback(world, playback.current, terrain.sample), [world, playback, terrain])
   const reducedMotion = useRef(false)
+  const wasHistorical = useRef(false)
 
   useLayoutEffect(() => {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -67,19 +72,25 @@ function SceneContent({ world, markers, playback }: Omit<WorldSceneProps, 'onCon
   }, [])
 
   useFrame((_, delta) => {
-    updatePlayback(frame, playback.current, delta, reducedMotion.current, markers.current.event?.dataset.eventCell)
+    const archive = historyPlace ? historyPlayback.current : null
+    const historical = archive !== null
+    const instant = historical || wasHistorical.current
+    updatePlayback(frame, archive ?? playback.current, delta, reducedMotion.current || instant,
+      markers.current.event?.dataset.eventCell)
+    wasHistorical.current = historical
   }, -3)
 
   return (
     <>
-      <Camera world={world} frame={frame} />
+      <Camera world={world} frame={frame} historyCell={historyPlace?.cellId} historyFraming={historyPlace?.framing} />
       <Planet world={world} terrain={terrain} frame={frame} />
+      {historyPlace && <HistoryRoutes frame={frame} place={historyPlace} />}
       <MarkerProjection world={world} elements={markers} frame={frame} />
     </>
   )
 }
 
-export function WorldScene({ world, markers, onContextChange, playback }: WorldSceneProps) {
+export function WorldScene({ world, markers, onContextChange, playback, historyPlayback, historyPlace }: WorldSceneProps) {
   return (
     <Canvas
       camera={{ fov: orbitFov, position: [0, 0, 3.8], near: 0.03, far: 100 }}
@@ -88,7 +99,8 @@ export function WorldScene({ world, markers, onContextChange, playback }: WorldS
       gl={{ alpha: true }}
     >
       <ContextEvents onContextChange={onContextChange} />
-      <SceneContent key={mapKey(world)} world={world} markers={markers} playback={playback} />
+      <SceneContent key={mapKey(world)} world={world} markers={markers} playback={playback}
+        historyPlayback={historyPlayback} historyPlace={historyPlace} />
     </Canvas>
   )
 }

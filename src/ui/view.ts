@@ -31,3 +31,7 @@ export function returnToOrbit() {
 export function zoomCamera(direction: -1 | 1) {
   useView.setState({ zoomRequest: { direction } })
 }
+
+export function resetPlaceCamera() {
+  useView.setState(state => ({ orbitRequest: state.orbitRequest + 1, zoomRequest: null }))
+}

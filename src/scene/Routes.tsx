@@ -4,7 +4,8 @@ import {
   AdditiveBlending, BufferAttribute, BufferGeometry, Color, DoubleSide, DynamicDrawUsage,
   type InstancedMesh, MathUtils, type Mesh, type MeshBasicMaterial, Object3D, type ShaderMaterial, Vector3,
 } from 'three'
-import { tribes, type Cell } from '../world/types'
+import { useView } from '../ui/view'
+import { tribes, type Cell, type TribeId } from '../world/types'
 import type { SceneLight } from './Atmosphere'
 import { sculptCanoe, sculptFlame, sculptWalker } from './models'
 import { aruPath, landingSurface, roundedTrailPoint, type ScenePlayback } from './playback'
@@ -68,18 +69,23 @@ void main() {
 `
 
 function Trail({ frame }: { frame: ScenePlayback }) {
+  const selected = useView(state => state.selected)
   const mesh = useRef<Mesh>(null)
   const trail = useMemo(() => ({
     geometry: new BufferGeometry(), previous: [] as number[], snapshot: null as ScenePlayback['snapshot'] | null,
+    tribe: null as TribeId | null,
   }), [frame])
 
   useLayoutEffect(() => () => trail.geometry.dispose(), [trail])
 
   useFrame(() => {
-    if (!mesh.current || trail.snapshot === frame.snapshot) return
+    const tribe = frame.snapshot.weather ? selected : 'aru'
+    if (!mesh.current || (trail.snapshot === frame.snapshot && trail.tribe === tribe)) return
     trail.snapshot = frame.snapshot
-    const aru = frame.snapshot.communities.find(community => community.tribeId === 'aru')
-    const path = aru ? aruPath(aru) : []
+    trail.tribe = tribe
+    const group = frame.snapshot.communities.find(community => community.tribeId === tribe)
+    const urban = frame.snapshot.weather && group?.society?.buildings.includes('town')
+    const path = group ? urban ? aruPath({ ...group, trail: [] }) : aruPath(group) : []
     if (path.length === trail.previous.length && path.every((id, i) => id === trail.previous[i])) return
     trail.previous = path
 
@@ -194,6 +200,10 @@ function Travellers({ frame, light }: { frame: ScenePlayback; light: SceneLight 
     const people = walkers.current
     const fleet = boats.current
     if (!people || !fleet) return
+    if (frame.snapshot.weather) {
+      people.visible = fleet.visible = false
+      return
+    }
     let onFoot = 0
     let afloat = 0
     const time = light.uClock.value.x
@@ -335,8 +345,8 @@ function EventLights({ frame, light }: { frame: ScenePlayback; light: SceneLight
       circle.material.opacity = 0.78 + Math.sin(time * 2.6) * 0.12
     }
 
-    beacons.visible = halos.visible = rescueCell !== undefined
-    if (!rescueCell) return
+    beacons.visible = halos.visible = !frame.snapshot.weather && rescueCell !== undefined
+    if (!beacons.visible || !rescueCell) return
     direction.set(...rescueCell.direction)
     normal.copy(direction).multiplyScalar(1 + Math.max(rescueCell.height, frame.seaLevel))
     const distance = MathUtils.smoothstep(camera.position.distanceTo(normal), 0.4, 1.3)

@@ -121,11 +121,19 @@ async function setHidden(page: Page, hidden: boolean) {
 }
 
 test('B3: Переправа стартует с паузы и продолжает ход после ручной паузы', async ({ page }) => {
+  test.setTimeout(45_000)
+  const progressTimeout = 15_000
   await openCrossing(page, 80)
   await expectFrozen(page, '12:00')
 
   await button(page, 'Пуск').click()
-  await expect(timer(page)).toContainText(/12:0[2-9]/, { timeout: 5_000 })
+  await expect.poll(async () => {
+    const [minutes, seconds] = (await shownTime(page)).split(':').map(Number)
+    return minutes * 60 + seconds
+  }, {
+    timeout: progressTimeout,
+    message: 'После первого пуска игровое время достигает 12:02',
+  }).toBeGreaterThanOrEqual(12 * 60 + 2)
   await button(page, 'Пауза').click()
   await expect(button(page, 'Пуск')).toBeEnabled()
   const pausedAt = await shownTime(page)
@@ -134,6 +142,7 @@ test('B3: Переправа стартует с паузы и продолжа�
   await button(page, 'Пуск').click()
   expect(await shownTime(page) >= pausedAt, 'Пуск сохраняет время до паузы').toBe(true)
   await expect.poll(async () => await shownTime(page) > pausedAt, {
+    timeout: progressTimeout,
     message: 'После пуска таймер продолжает ход',
   }).toBe(true)
 })

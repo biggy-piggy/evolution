@@ -2,6 +2,7 @@ import { tribes } from '../world/types'
 import type { Cell, TribeId, WorldMap } from '../world/types'
 import type { Chronicle } from './events'
 import type { Community } from './protocol'
+import type { Development } from './population'
 import { isDry, route, waterRoute } from './route'
 
 const walkTicks = 31
@@ -29,6 +30,10 @@ const balance = {
   maxTradeDetour: 1.4,
 }
 
+export function canBridge(ports: number, tradeTrips: number, engineering: boolean): boolean {
+  return ports >= 2 && tradeTrips >= 3 && engineering
+}
+
 export interface SettlementOptions {
   food?: number
   yieldFactor?: number
@@ -40,6 +45,7 @@ type Task = 'camp' | 'forage' | 'field' | 'returnFromField' | 'settled' | 'seek'
   | 'detour' | 'refuge' | 'launch' | 'outbound' | 'inbound' | 'aboard'
 
 export interface Settlement extends Community {
+  readonly development?: Development
   readonly task: Task
   readonly home: number
   readonly yieldFactor: number
@@ -69,12 +75,12 @@ function describe(group: Settlement, task: Task, goal: string, reason: string, m
   return { ...group, task, goal, reason, mood }
 }
 
-function course(group: Settlement, path: readonly number[], boats = false): Settlement {
+export function course<T extends Settlement>(group: T, path: readonly number[], boats = false): T {
   const remaining = path.slice(1)
   return { ...group, route: remaining, nextCellId: remaining[0] ?? null, progress: 0, reversing: false, boats }
 }
 
-function redirect(group: Settlement, path: readonly number[]): Settlement {
+export function redirect<T extends Settlement>(group: T, path: readonly number[]): T {
   const planned = course(group, path, group.boats)
   if (group.nextCellId === null || group.progress === 0) return planned
   if (group.nextCellId === planned.nextCellId) return { ...planned, progress: group.progress }
@@ -91,22 +97,28 @@ function travel(group: Settlement, map: WorldMap): Settlement {
   const harvest = group.task === 'field' || group.task === 'forage' ? balance.harvestYield : 1.4
   const supply = working && isDry(map, group.cellId) ? need * at.food * harvest * (atHome ? group.yieldFactor : 1) : 0
   const food = Math.max(0, Math.min(balance.maxFood, group.food + supply - need))
-  const next = group.nextCellId
-  if (next === null || (!group.boats && !isDry(map, next))) return { ...group, food }
+  return walk({ ...group, food }, map)
+}
 
-  const duration = group.boats ? balance.boatTicks : walkTicks
+export function walk<T extends Settlement>(
+  group: T, map: WorldMap, { footTicks = walkTicks, floodRetreat = false } = {},
+): T {
+  const next = group.nextCellId
+  if (next === null || (!group.boats && !isDry(map, next) && !(floodRetreat && group.reversing))) return group
+
+  const duration = group.boats ? balance.boatTicks : footTicks
   const phase = Math.round(group.progress * duration)
   if (group.reversing) {
     return phase > 1
-      ? { ...group, food, progress: (phase - 1) / duration }
-      : { ...group, food, progress: 0, reversing: false, nextCellId: group.route[0] ?? null }
+      ? { ...group, progress: (phase - 1) / duration }
+      : { ...group, progress: 0, reversing: false, nextCellId: group.route[0] ?? null }
   }
   const elapsed = phase + 1
-  if (elapsed < duration) return { ...group, food, progress: elapsed / duration }
+  if (elapsed < duration) return { ...group, progress: elapsed / duration }
 
   const remaining = group.route.slice(1)
   return {
-    ...group, food, cellId: next, nextCellId: remaining[0] ?? null, progress: 0,
+    ...group, cellId: next, nextCellId: remaining[0] ?? null, progress: 0,
     route: remaining, trail: [...group.trail.slice(1 - balance.trailLimit), next],
   }
 }

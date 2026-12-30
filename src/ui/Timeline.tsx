@@ -18,9 +18,10 @@ export const epochs = [
   ['Современность', 'Последние 250 лет', 'Мосты и электросети соединяют города, которые решают, что доверить нейросетям.'],
 ] as const
 
-export function EpochTimeline({ tick, inspected, onInspect }: {
+export function EpochTimeline({ tick, inspected, available, onInspect }: {
   tick: number
   inspected: number | null
+  available?: readonly number[]
   onInspect: (index: number) => void
 }) {
   const active = Math.min(epochs.length - 1, Math.floor(tick / epochTicks))
@@ -36,6 +37,7 @@ export function EpochTimeline({ tick, inspected, onInspect }: {
           aria-pressed={inspected === index}
           data-past={index < active}
           data-epoch={index}
+          disabled={available !== undefined && !available.includes(index * epochTicks)}
           onClick={() => onInspect(index)}
         >
           <span>{name}</span>
@@ -59,18 +61,33 @@ export function PlaybackActions({ stock, onRestart, onAlternate, inline = false 
   )
 }
 
-export function PlaybackControls({ stock, tick, speed, paused, finished, available, onToggle, onSpeed, onRestart, onAlternate }: {
+export function PlaybackControls({ stock, tick, speed, paused, finished, available, historicalTime, onToggle, onSpeed, onRestart, onAlternate }: {
   stock: SessionOptions['stock']
   tick?: number
   speed: Speed
   paused: boolean
   finished: boolean
   available: boolean
+  historicalTime?: string
   onToggle: () => void
   onSpeed: (speed: Speed) => void
   onRestart: () => void
   onAlternate: () => void
 }) {
+  if (historicalTime !== undefined) {
+    return (
+      <section className={styles.transport} aria-label="Время места">
+        <div className={`${styles.transportInner} ${styles.archiveTransport}`} data-marker-obstacle>
+          <div className={styles.transportClock} aria-live="polite" aria-atomic="true">
+            <span>Архив</span>
+            <span role="timer" aria-label="Время архива">{historicalTime}</span>
+          </div>
+          {tick !== undefined && <span className={styles.liveTime}>Настоящее · {formatTime(tick)}</span>}
+        </div>
+      </section>
+    )
+  }
+
   const limit = stock === null ? finalTick : crossingEnd
   const label = paused ? 'Пуск' : 'Пауза'
   return (

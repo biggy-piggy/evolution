@@ -3,7 +3,10 @@ import { randomStream } from '../world/random'
 import { tribes } from '../world/types'
 import type { TribeId, WorldMap } from '../world/types'
 import { chronicle } from './events'
-import type { Community, Snapshot, StoryEvent } from './protocol'
+import { updateClimate } from './climate'
+import { evolve, foundSocieties } from './evolution'
+import { describeCommunity, remember } from './history'
+import type { Snapshot, StoryEvent, Waterwork } from './protocol'
 import { establish, moveSettlements, shoreForecastTicks } from './settlements'
 import type { Settlement, SettlementOptions } from './settlements'
 import { finalTick } from './time'
@@ -17,6 +20,8 @@ export interface SimState extends Snapshot {
   readonly seed: string
   readonly rngState: number
   readonly map: WorldMap
+  /** Untouched terrain for seasonal recovery. Scripted crossings use their own water curve. */
+  readonly geography?: WorldMap
   readonly endTick: number
   readonly highWater: number
   readonly climate?: Climate
@@ -41,15 +46,20 @@ export function initializeGame(map: WorldMap, options: GameOptions = {}): SimSta
 }
 
 export function newGame(seed: string): SimState {
-  return initializeGame(generateWorld(seed))
+  const geography = generateWorld(seed)
+  const { map, weather } = updateClimate(geography, geography, 0)
+  const game = initializeGame(map)
+  return remember({
+    ...game, geography, weather, links: [],
+    communities: foundSocieties(map, weather, game.communities),
+  })
 }
 
-export function snapshotOf({ tick, seaLevel, communities, events }: SimState): Snapshot {
+export function snapshotOf({ tick, seaLevel, communities, events, weather, links, history, coastline }: SimState): Snapshot {
   return {
     tick, seaLevel, events,
-    communities: communities.map(({
-      tribeId, cellId, nextCellId, progress, trail, route, boats, population, food, mood, goal, reason,
-    }): Community => ({ tribeId, cellId, nextCellId, progress, trail, route, boats, population, food, mood, goal, reason })),
+    communities: communities.map(describeCommunity),
+    ...(weather && { weather, links, history, coastline }),
   }
 }
 
@@ -65,9 +75,21 @@ function waterAt(tick: number, climate: Climate): number {
 
 function step(state: SimState): SimState {
   const tick = state.tick + 1
+  const log = chronicle(tick, state.events)
+  if (state.geography) {
+    const works: Waterwork[] = []
+    for (const { society, population } of state.communities) {
+      if (population && society?.waterworks && !society.mergedInto) {
+        works.push({ ...society.waterworks, canal: society.buildings.includes('canal'),
+          dam: society.buildings.includes('dam') })
+      }
+    }
+    const { map, weather, nextWater } = updateClimate(state.geography, state.map, tick, state.weather, works)
+    const development = evolve(state.communities, state.links ?? [], state.rngState, map, weather, tick, nextWater, log)
+    return { ...state, tick, map, weather, seaLevel: map.seaLevel, ...development, events: log.events }
+  }
   const seaLevel = state.climate ? waterAt(tick, state.climate) : state.seaLevel
   const map = seaLevel === state.seaLevel ? state.map : { ...state.map, seaLevel }
-  const log = chronicle(tick, state.events)
   const shoreline = state.climate?.shoreline
   if (shoreline) {
     const { cellId, sill } = shoreline
@@ -94,6 +116,22 @@ function step(state: SimState): SimState {
 }
 
 function finish(state: SimState): SimState {
+  if (state.geography) {
+    const population = state.communities.reduce((total, group) => total + group.population, 0)
+    const bridge = state.links?.find(link => link.mode === 'bridge')
+    const crossing = bridge?.span[Math.floor(bridge.span.length / 2)]
+    const landmark = state.events.find(event => event.kind === 'bridge'
+      && bridge && event.participants.includes(bridge.from) && event.participants.includes(bridge.to))
+    const event: StoryEvent = {
+      id: 'finished', tick: state.tick, kind: 'finished', title: 'Партия завершена',
+      participants: state.communities.map(group => group.tribeId),
+      cellId: crossing ?? state.communities[0].society?.home ?? state.communities[0].cellId,
+      reason: (bridge ? 'Мост связывает два берега. ' : '') +
+        'Население планеты — ' + population.toLocaleString('ru-RU') + '. Выберите народ, чтобы увидеть историю его земли.',
+      causeIds: landmark ? [landmark.id] : [],
+    }
+    return { ...state, events: [...state.events, event] }
+  }
   const outcome = [...state.events].reverse().find(event => event.kind === 'rescue' || event.kind === 'detour')
   const traveler = state.communities.find(group => group.tribeId === outcome?.participants[0])
   let title = 'Партия завершена'
@@ -130,6 +168,11 @@ export function advance(state: SimState, steps: number): SimState {
   const target = Math.min(state.endTick, state.tick + Math.max(0, Math.floor(steps)))
   if (!(target > state.tick)) return state
   let next = state
-  while (next.tick < target) next = step(next)
-  return next.tick === next.endTick ? finish(next) : next
+  while (next.tick < target) {
+    const previous = next
+    next = step(previous)
+    if (next.tick === next.endTick) next = finish(next)
+    if (next.geography) next = remember(next, previous)
+  }
+  return next
 }
