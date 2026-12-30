@@ -145,8 +145,8 @@ function PartBatch({ shape, parts, light }: { shape: CityShape; parts: readonly 
     <instancedMesh ref={batch} name={`settlement-${shape}`} args={[undefined, undefined, parts.length]}
       renderOrder={shape === 'shadow' ? 1 : plane ? 2 : 0}>
       {roof && <primitive attach="geometry" object={roof} />}
-      {(shape === 'box' || shape === 'cable') && <boxGeometry />}
-      {(shape === 'panel' || plane) && <planeGeometry />}
+      {(shape === 'box' || shape === 'cable' || shape === 'cable-dark') && <boxGeometry />}
+      {(shape === 'panel' || shape === 'panel-dark' || plane) && <planeGeometry />}
       {shape === 'lamp' && <icosahedronGeometry args={[0.5, 0]} />}
       {shape === 'cylinder' && <cylinderGeometry args={[0.40, 0.50, 1, 10]} />}
       {shape === 'cone' && <coneGeometry args={[0.5, 1, 8]} />}
@@ -189,7 +189,7 @@ function prepare(frame: ScenePlayback, terrain: Terrain) {
     sitesKey: siteLayoutKey(frame.world, snapshot),
     linksKey: linkLayoutKey(snapshot, links),
     sites: buildCitySites(frame.world, terrain.sample, snapshot),
-    links: buildCityConnections(frame.world, terrain.sample, links, seaBand(snapshot.seaLevel)),
+    links: buildCityConnections(frame.world, terrain.sample, links, seaBand(snapshot.seaLevel), snapshot.seaLevel),
   }
 }
 
@@ -210,7 +210,8 @@ export function Settlements({ frame, terrain, light }: { frame: ScenePlayback; t
     const next = {
       snapshot, frame, terrain, sitesKey, linksKey,
       sites: current.sitesKey === sitesKey ? current.sites : buildCitySites(frame.world, terrain.sample, snapshot),
-      links: current.linksKey === linksKey ? current.links : buildCityConnections(frame.world, terrain.sample, links, seaBand(snapshot.seaLevel)),
+      links: current.linksKey === linksKey ? current.links
+        : buildCityConnections(frame.world, terrain.sample, links, seaBand(snapshot.seaLevel), snapshot.seaLevel),
     }
     cache.current = next
     setCommitted(next)

@@ -204,10 +204,14 @@ it('восстанавливает точное состояние берега 
   const weather = { temperature: 7, rain: 0.6, snow: 0, regions: [], ice: 0.4, rivers: [5], outlets: [2] }
   worker.reply({ type: 'ready', sessionId: 1, map, snapshot: { ...snapshot(5000), weather } })
   const sparse = { ...weather, ice: 0.41, rivers: [], outlets: undefined }
+  const crisis = { kind: 'fire', phase: 'impact', eventId: 'fire', tribeId: 'aru', cellId: 5,
+    cells: [5], startedAt: 5001, until: 5002 } as const
   worker.reply({ type: 'finished', sessionId: 1, append: true, reuseRivers: true, recordCoast: true,
     snapshot: { ...snapshot(5002), seaLevel: -0.015, weather: { ...sparse, ice: 0.42 },
-      coastline: [{ ...snapshot(5001), seaLevel: -0.014, events: [], links: [], weather: sparse }] } })
+      crises: [{ ...crisis, phase: 'recovery' }],
+      coastline: [{ ...snapshot(5001), seaLevel: -0.014, events: [], links: [], weather: sparse, crises: [crisis] }] } })
   const archived = session.getState().snapshot?.coastline ?? []
+  expect(archived.map(frame => frame.crises?.[0].phase)).toEqual(['impact', 'recovery'])
   expect(archived.map(frame => [frame.tick, frame.seaLevel, frame.weather.ice]))
     .toEqual([[5001, -0.014, 0.41], [5002, -0.015, 0.42]])
   for (const { weather: saved } of archived) {

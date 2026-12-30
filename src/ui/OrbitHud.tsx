@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react'
-import type { PlaceFrame, Snapshot, StoryEvent } from '../sim/protocol'
+import type { Crisis, PlaceFrame, Snapshot, StoryEvent } from '../sim/protocol'
 import { tribes, type Cell, type TribeId, type WorldMap } from '../world/types'
-import { eventHistoryPlace, type HistoryPlace } from './historyView'
-import { PlaceHistory } from './PlaceHistory'
+import { affectsSite, CommunityMemory, communitySite, CrisisDetails, MachineAuthority } from './ConsequencesDetails'
+import type { HistoryPlace } from './historyView'
+import { PlaceHistory, placeForHistoryEvent } from './PlaceHistory'
 import { biomeNames, number, SocietyDetails, weatherLabel } from './SocietyDetails'
 import { StoryRail } from './StoryRail'
 import Tribes, { TribeGlyph } from './Tribes'
@@ -21,6 +22,36 @@ function terrainLabel(site: Cell, seaLevel: number, boats: boolean) {
   if (site.height <= seaLevel) return boats ? 'Пролив' : 'Под водой'
   if (site.biome === 'ocean' || site.biome === 'shallow') return 'Песчаная отмель'
   return biomeNames[site.biome]
+}
+
+function storyPriority(event: StoryEvent, crises: readonly Crisis[]) {
+  if (event.kind === 'finished') return 4
+  if ((event.tick === 17400 && event.kind === 'automation-check')
+    || (event.tick === 17700 && (event.kind === 'automation-response' || event.kind === 'automation-benefit'))) return 3
+  if (crises.some(crisis => crisis.kind === event.kind && crisis.impactId === event.id)) return 2
+  if (crises.some(crisis => crisis.kind === event.kind && crisis.cellId === event.cellId)) return 1
+  return 0
+}
+
+function featuredStory({ tick, events, crises, history }: Snapshot) {
+  const latest = events.at(-1)
+  if (!latest) return undefined
+
+  const eventTick = latest.tick
+  // One worker packet can contain events from several simulation ticks.
+  const eventFrame = eventTick !== tick ? history?.find(frame => frame.tick === eventTick) : undefined
+  const eventCrises = eventFrame ? eventFrame.crises ?? [] : crises ?? []
+  let featured = latest
+  let priority = storyPriority(latest, eventCrises)
+  for (let index = events.length - 2; index >= 0 && events[index].tick === eventTick; index--) {
+    const candidate = events[index]
+    const candidatePriority = storyPriority(candidate, eventCrises)
+    if (candidatePriority > priority) {
+      featured = candidate
+      priority = candidatePriority
+    }
+  }
+  return featured
 }
 
 export function Logo() {
@@ -61,8 +92,9 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
     frames: readonly PlaceFrame[]
     close: () => void
     select: (tick: number) => void
+    navigate: (place: HistoryPlace, tick: number) => void
   }
-  onOpenHistory?: (place: HistoryPlace, trigger: HTMLButtonElement) => void
+  onOpenHistory?: (place: HistoryPlace, trigger: HTMLButtonElement, tick?: number) => void
 }) {
   const [moreOpen, setMoreOpen] = useState(false)
   const moreButton = useRef<HTMLButtonElement>(null)
@@ -74,12 +106,13 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
   const historySummary = useRef<HTMLElement>(null)
   const tribesPanel = useRef<HTMLElement>(null)
   const { tick, events, communities } = snapshot
-  const latest = events.at(-1)
+  const latest = featuredStory(snapshot)
   const community = communities.find(item => item.tribeId === selected)
   const society = community?.society
   const camp = world.starts.find(start => start.tribeId === selected)
   const cellId = community?.cellId ?? camp?.cellId
   const site = cellId === undefined ? undefined : world.cells[cellId]
+  const selectedSite = community ? communitySite(community) : camp && { tribeId: camp.tribeId, home: camp.cellId }
   const inspected = events.find(item => item.id === inspectedId)
   const details = selected && (community || site)
   const story = details && stock === null ? undefined : inspected ?? (!details && epoch === null ? latest : undefined)
@@ -90,7 +123,7 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
   })
   const epochInfo = epochs[epoch ?? Math.min(epochs.length - 1, Math.floor(tick / epochTicks))]
   const archiveAvailable = stock === null && Boolean(snapshot.history?.length && onOpenHistory)
-  const storyPlace = archiveAvailable && story && world.cells[story.cellId] ? eventHistoryPlace(story, snapshot) : undefined
+  const storyPlace = archiveAvailable && story && world.cells[story.cellId] ? placeForHistoryEvent(story, snapshot) : undefined
 
   useLayoutEffect(() => {
     if (focusHeading.current) {
@@ -107,8 +140,8 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
     historySummary.current?.focus()
   }
 
-  function inspectEvent(event: StoryEvent) {
-    if (stock === null) {
+  function inspectEvent(event: StoryEvent, focus = stock === null) {
+    if (focus) {
       if (story?.id === event.id) storyHeading.current?.focus()
       else focusHeading.current = 'story'
     }
@@ -117,9 +150,9 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
     if (selected) returnToOrbit()
   }
 
-  function showPlace(place: HistoryPlace, trigger: HTMLButtonElement) {
+  function showPlace(place: HistoryPlace, trigger: HTMLButtonElement, tick?: number) {
     setMoreOpen(false)
-    onOpenHistory?.(place, trigger)
+    onOpenHistory?.(place, trigger, tick)
   }
 
   return (
@@ -269,6 +302,7 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
                     <div><dt>Население</dt><dd>{number.format(community.population)}</dd></div>
                     <div><dt>Запасы</dt><dd>{number.format(community.food)}</dd></div>
                     <div><dt>Настроение</dt><dd>{community.mood}</dd></div>
+                    {community.memory?.moodReason && <div><dt>Причина настроения</dt><dd>{community.memory.moodReason}</dd></div>}
                     <div><dt>Цель</dt><dd>{community.goal}</dd></div>
                     {community.boats && <div><dt>Путь</dt><dd>На лодках</dd></div>}
                   </>
@@ -286,6 +320,17 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
                   tribeButton?.focus()
                 }}>На орбиту</button>
               </div>
+              {community && <CommunityMemory community={community} world={world} eventTarget="#story-title"
+                findEvent={id => events.find(event => event.id === id)} onEvent={event => inspectEvent(event, true)}
+                onSacredPlace={archiveAvailable ? (cellId, tick, trigger) => showPlace({ cellId }, trigger, tick) : undefined} />}
+              {selectedSite && (
+                <>
+                  <CrisisDetails world={world} sites={[selectedSite]}
+                    crises={snapshot.crises?.filter(crisis => affectsSite(crisis, selectedSite)) ?? []} />
+                  <MachineAuthority automation={snapshot.automation} sites={[selectedSite]}
+                    episode={events.find(event => event.id === snapshot.automation?.eventId)} />
+                </>
+              )}
               {community && society && <SocietyDetails community={community} links={snapshot.links ?? []} />}
             </section>
           )}
@@ -310,7 +355,7 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
         </div>
         {history && (
           <PlaceHistory world={world} place={history.place} frames={history.frames} frame={history.frame} events={events}
-            eventRef={eventRef} onSelect={history.select} onClose={history.close} />
+            eventRef={eventRef} onSelect={history.select} onClose={history.close} onNavigate={history.navigate} />
         )}
       </StoryRail>
     </>

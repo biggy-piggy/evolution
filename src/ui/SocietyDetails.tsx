@@ -1,5 +1,6 @@
 import type { Building, Community, Connection, Skill, Weather } from '../sim/protocol'
 import { tribes, type Biome } from '../world/types'
+import { activeDetour } from './connectionView'
 import styles from '../App.module.css'
 
 export const biomeNames: Record<Biome, string> = {
@@ -27,6 +28,14 @@ export const buildingNames: Record<Building, string> = {
 
 export const connectionNames: Record<Connection['mode'], string> = {
   trail: 'Тропа', road: 'Дорога', ferry: 'Паром', bridge: 'Мост',
+}
+
+export function connectionLabel(link: Connection, name: string) {
+  return [name,
+    link.closed ? (link.mode === 'trail' || link.mode === 'road' ? 'Закрыта' : 'Закрыт') : undefined,
+    activeDetour(link) ? 'Временный обход' : undefined,
+    link.ferryActive ? 'Ходит независимый паром' : undefined,
+  ].filter(Boolean).join(' · ')
 }
 
 export const number = new Intl.NumberFormat('ru', { maximumFractionDigits: 1 })
@@ -69,10 +78,11 @@ export function SocietyDetails({ community, links }: { community: Community; lin
         <dd>{connections.length ? (
           <ul className={styles.traits}>{connections.map(link => {
             const neighbor = link.from === community.tribeId ? link.to : link.from
-            return <li key={`${link.from}-${link.to}-${link.mode}`}>{tribes[neighbor].name} · {connectionNames[link.mode]}</li>
+            return <li key={`${link.from}-${link.to}-${link.mode}`}>{connectionLabel(link, `${tribes[neighbor].name} · ${connectionNames[link.mode]}`)}</li>
           })}</ul>
         ) : 'Пока нет связей'}</dd>
       </div>
+      {society.nuclear && <div><dt>АЭС</dt><dd>{society.nuclear === 'operating' ? 'Работает' : 'Остановлена'}</dd></div>}
     </dl>
   )
 }

@@ -7,6 +7,10 @@ import styles from '../App.module.css'
 export const crossingStart = 7200
 const crossingEnd = 10800
 export const epochTicks = 3000
+export const consequencesMoments: ReadonlyMap<number, string> = new Map([
+  [17400, 'Проверка полномочий машин'],
+  [17700, 'После проверки'],
+])
 const speeds = [1, 2, 4] as const
 
 export const epochs = [

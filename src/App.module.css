@@ -1071,6 +1071,58 @@
   margin-bottom: 0.65rem;
 }
 
+.consequenceDetails {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin-top: 0.7rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid #e6d4ad38;
+  font-size: 0.86rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.consequenceDetails h3 {
+  margin: 0 0 0.35rem;
+  color: var(--gold);
+  font-size: 0.87rem;
+  font-weight: 600;
+}
+
+.consequenceDetails ul {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.storyRail .consequenceDetails p {
+  margin: 0.2rem 0 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.consequenceLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  color: var(--gold);
+}
+
+.consequenceLink:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+}
+
+.storyRail button.consequenceLink {
+  padding-inline: 0.55rem;
+  font-size: inherit;
+  white-space: normal;
+  text-align: left;
+}
+
 .storyRail .event[data-society='true'],
 .placeHistory {
   display: block;
@@ -1244,6 +1296,7 @@
 }
 
 .historyCompare button {
+  padding-inline: 0.45rem;
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
 }
@@ -1554,6 +1607,25 @@
     grid-template-rows: auto auto minmax(max(250px, calc(70dvh - 12.5rem)), 1fr) auto auto auto;
   }
 
+  .app[data-history='true'] .header {
+    flex-wrap: wrap;
+    gap: 0.55rem 0.65rem;
+  }
+
+  .app[data-history='true'] .identity {
+    flex: 0 0 max-content;
+    max-width: 100%;
+  }
+
+  .app[data-history='true'] .actions {
+    flex: 1 1 0;
+    min-width: min-content;
+  }
+
+  .app[data-history='true'] .actions .control {
+    white-space: nowrap;
+  }
+
   .footer {
     grid-row: 5;
     grid-template-columns: minmax(0, 1fr);
@@ -1721,6 +1793,20 @@
 
   .footer {
     grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+
+  .app[data-history='true'] .epochs {
+    grid-template-columns: repeat(6, minmax(max-content, 1fr));
+  }
+
+  .app[data-history='true'] .epochs button {
+    min-width: 44px;
+    font-size: 0.72rem;
+  }
+
+  .app[data-history='true'] .epochs span {
+    overflow-wrap: normal;
+    white-space: nowrap;
   }
 
   .footerOptions:not([data-open='true']) {

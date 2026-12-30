@@ -11,6 +11,7 @@ import { prepareInhabitants } from './inhabitants'
 import type { Flora } from './inhabitants'
 import { sculptPlant } from './models'
 import { ContactShadows, Scenery } from './Scenery'
+import { Consequences } from './Consequences'
 import { SceneGeometry } from './SceneGeometry'
 import { clearLandingTrees, type ScenePlayback } from './playback'
 import { Routes } from './Routes'
@@ -202,6 +203,7 @@ export function Planet({ world, terrain, frame }: { world: WorldMap; terrain: Te
       {active ? <Settlements frame={frame} terrain={terrain} light={light} />
         : <Camps camps={life.camps} herd={life.herd} light={light} />}
       <Routes frame={frame} light={light} />
+      <Consequences frame={frame} terrain={terrain} />
       <Atmosphere seed={world.seed} radius={1 + world.seaLevel} rain={life.rain} light={light}
         climate={active ? weather.uClimate : undefined} />
       {active && <WeatherPrecipitation world={world} terrain={terrain} centers={stormCells} light={light}

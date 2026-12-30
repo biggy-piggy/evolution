@@ -1,11 +1,12 @@
 import { Vector3 } from 'three'
 import type { Connection, Snapshot } from '../sim/protocol'
 import type { WorldMap } from '../world/types'
-import { CityGeometry, radialOffset, surfaceAt, tangent } from './cityGeometry'
-import { hasRoadApproach, seaBand } from './citySites'
+import { CityGeometry, localSurface, radialOffset, surfaceAt, tangent } from './cityGeometry'
+import { hasRoadApproach, pierLayout, portPassage, seaBand } from './citySites'
+import { routeBlackout } from './planetWeather'
 import { rgb, type Terrain } from './terrain'
 
-type Transport = 'wagon' | 'car' | 'sail' | 'ship'
+type Transport = 'wagon' | 'car' | 'sail' | 'ship' | 'ferry'
 export interface TrafficLane {
   readonly kind: Transport
   readonly points: readonly Vector3[]
@@ -15,25 +16,46 @@ export interface TrafficLane {
   readonly vehicles: number
 }
 
-type Link = Pick<Connection, 'path' | 'span' | 'mode'> & { modern: boolean; approach: boolean }
+type Link = Pick<Connection, 'path' | 'span' | 'mode'> & {
+  modern: boolean
+  approach: boolean
+  closed: boolean
+  ferryActive: boolean
+  dark: boolean
+  docks?: readonly [ReturnType<typeof portPassage> | undefined, ReturnType<typeof portPassage> | undefined]
+}
 
 export function cityLinks(snapshot: Snapshot): Link[] {
   const modern = new Set(snapshot.communities.filter(group =>
     group.population > 0 && !group.society?.mergedInto && group.society?.skills.includes('transport')).map(group => group.tribeId))
   return (snapshot.links ?? []).filter(link => link.mode !== 'trail').map(link => {
     const ordered = link.from < link.to
+    const span = ordered ? link.span : [...link.span].reverse()
+    const ferryActive = link.mode === 'bridge' && link.closed === true && link.ferryActive === true
     return {
       path: ordered ? link.path : [...link.path].reverse(),
-      span: ordered ? link.span : [...link.span].reverse(),
+      span,
       mode: link.mode, modern: modern.has(link.from) || modern.has(link.to),
       approach: hasRoadApproach(link, snapshot.communities),
+      closed: link.closed === true,
+      ferryActive,
+      dark: routeBlackout(snapshot, link),
+      docks: ferryActive ? [dockAt(span[0]), dockAt(span.at(-1))] : undefined,
     }
   })
+
+  function dockAt(id?: number) {
+    if (id !== undefined && snapshot.communities.some(({ population, society }) =>
+      population > 0 && society?.port === id && !society.mergedInto && society.buildings.includes('port'))) {
+      return portPassage(snapshot.links, id)
+    }
+    return undefined
+  }
 }
 
 export function linkLayoutKey(snapshot: Snapshot, links: readonly Link[]) {
   // Trips and tick are simulation counters. They don't change the visible geometry.
-  return JSON.stringify([seaBand(snapshot.seaLevel), links])
+  return JSON.stringify([seaBand(snapshot.seaLevel), links.some(link => link.ferryActive) ? snapshot.seaLevel : null, links])
 }
 
 function segments(ids: readonly number[]) {
@@ -46,13 +68,20 @@ function edgeKey(a: number, b: number) {
   return a < b ? `${a}/${b}` : `${b}/${a}`
 }
 
-export function buildCityConnections(world: WorldMap, sample: Terrain['sample'], links: readonly Link[], sea: number) {
+export function buildCityConnections(world: WorldMap, sample: Terrain['sample'], links: readonly Link[], sea: number, ferryWater = sea) {
   const geo = new CityGeometry()
   const traffic: TrafficLane[] = []
   const roads = new Set<string>()
   const seen = new Set<string>()
   const junctions = new Set<number>()
   const bridgeEdges = new Set(links.filter(link => link.mode === 'bridge').flatMap(link => [...segments(link.span)]))
+  const darkEdges = new Set(links.filter(link => link.dark && link.approach).flatMap(link => [...segments(link.path)]))
+  const darkJunctions = new Set(links.filter(link => link.dark && link.approach).flatMap(link => link.path))
+  for (const link of links) {
+    if (link.dark || !link.approach) continue
+    for (const edge of segments(link.path)) darkEdges.delete(edge)
+    for (const junction of link.path) darkJunctions.delete(junction)
+  }
   const roadColor = rgb(0x756451)
   const vergeColor = rgb(0xad9270)
   const asphalt = rgb(0x48515b)
@@ -66,23 +95,12 @@ export function buildCityConnections(world: WorldMap, sample: Terrain['sample'],
     const spanEdges = segments(link.span)
     let drive: Vector3[] = []
     if (link.mode === 'bridge') {
+      geo.electrified = !link.dark
       const bridge = buildBridge(link.span)
-      addLane(link.modern ? 'car' : 'wagon', bridge)
+      if (!link.closed) addLane(link.modern ? 'car' : 'wagon', bridge)
+      if (link.ferryActive) addFerry(link, true)
     }
-    if (link.mode === 'ferry') {
-      let wet: Vector3[] = []
-      for (let i = 1; i < link.span.length; i++) {
-        const points = edgeSamples(link.span[i - 1], link.span[i], 0.012)
-        for (const { n, height } of points) {
-          if (height < sea + 0.001) append(wet, n)
-          else {
-            addLane(link.modern ? 'ship' : 'sail', wet)
-            wet = []
-          }
-        }
-      }
-      addLane(link.modern ? 'ship' : 'sail', wet)
-    }
+    if (link.mode === 'ferry' && !link.closed) addFerry(link, false)
     if (!link.approach) continue
     for (let i = 1; i < link.path.length; i++) {
       const a = link.path[i - 1], b = link.path[i]
@@ -100,6 +118,7 @@ export function buildCityConnections(world: WorldMap, sample: Terrain['sample'],
         roadJunction(a, modern, width)
         roadJunction(b, modern, width)
       }
+      geo.electrified = !darkEdges.has(key)
       const slices = edgeSamples(a, b, 0.012)
       let last: [Vector3, Vector3, Vector3, Vector3] | undefined
       let lastLights: readonly Vector3[] | undefined
@@ -112,7 +131,7 @@ export function buildCityConnections(world: WorldMap, sample: Terrain['sample'],
           continue
         }
         const center = n.clone().multiplyScalar(1 + height + 0.002)
-        append(drive, center)
+        if (!link.closed) append(drive, center)
         if (!draw) continue
         const drape = (offset: number, lift: number) => {
           const direction = n.clone().addScaledVector(side, offset).normalize()
@@ -167,7 +186,10 @@ export function buildCityConnections(world: WorldMap, sample: Terrain['sample'],
       return outward.multiplyScalar(1 + (ground?.height ?? center.height) + 0.0017)
     })
     for (const [i, point] of rim.entries()) geo.triangle(hub, point, rim[(i + 1) % rim.length], modern ? asphalt : roadColor)
-    if (modern) geo.glow(hub.clone().addScaledVector(n, 0.002), 0.012, 0xffa731)
+    if (modern && !darkJunctions.has(id)) {
+      geo.electrified = true
+      geo.glow(hub.clone().addScaledVector(n, 0.002), 0.012, 0xffa731)
+    }
   }
 
   function edgeSamples(a: number, b: number, step: number) {
@@ -182,6 +204,91 @@ export function buildCityConnections(world: WorldMap, sample: Terrain['sample'],
       const ground = t < 0.5 ? surfaceAt(sample, n, from, to) : surfaceAt(sample, n, to, from)
       return { n, side, height: ground?.height ?? from.height + (to.height - from.height) * t }
     })
+  }
+
+  function addFerry(link: Link, besideBridge: boolean) {
+    const level = besideBridge ? ferryWater : sea + 0.001
+    const tracks = waterTracks()
+    if (besideBridge) {
+      const start = world.cells[link.span[0]], end = world.cells[link.span.at(-1)!]
+      if (!start || !end || tracks.length !== 1) return
+      let track = approachPier(tracks[0], start, link.docks?.[0])
+      track = approachPier(track.reverse(), end, link.docks?.[1]).reverse()
+      addLane('ferry', clearBridge(track, link.span))
+      return
+    }
+    for (const track of tracks) addLane(link.modern ? 'ship' : 'sail', track)
+
+    function waterTracks() {
+      const paths: Vector3[][] = []
+      let wet: Vector3[] = []
+      for (let i = 1; i < link.span.length; i++) {
+        for (const { n, height } of edgeSamples(link.span[i - 1], link.span[i], 0.012)) {
+          if (height < level) append(wet, n)
+          else if (wet.length) {
+            paths.push(wet)
+            wet = []
+          }
+        }
+      }
+      if (wet.length) paths.push(wet)
+      return paths
+    }
+  }
+
+  function clearBridge(track: Vector3[], span: readonly number[]) {
+    if (track.length < 2) return track
+    const side = new Vector3(...world.cells[span[0]].direction)
+      .cross(new Vector3(...world.cells[span.at(-1)!].direction)).normalize()
+    // The initial bridge view looks north from the south side of the channel.
+    if (side.y > 0) side.negate()
+    const distances = trackDistances(track)
+    const length = distances.at(-1)!
+    const around = new Set(span)
+    for (const id of span) for (const neighbor of world.cells[id].neighbors) around.add(neighbor)
+    const cells = [...around].map(id => world.cells[id])
+    const point = new Vector3()
+    for (const shift of [0.048, 0.036, 0.026, 0.018, -0.036, -0.026, -0.018]) {
+      // Keep both berths fixed. The channel can widen beside the deck and narrow at the banks.
+      const detour = track.map((direction, i) => direction.clone()
+        .addScaledVector(side, shift * Math.sin(Math.PI * distances[i] / length) ** 2).normalize())
+      if (detour.slice(1).every((end, i) => waterBetween(detour[i], end))) return detour
+    }
+    return track
+
+    function waterBetween(start: Vector3, end: Vector3) {
+      const steps = Math.max(1, Math.ceil(start.distanceTo(end) / 0.003))
+      for (let step = 0; step <= steps; step++) {
+        point.lerpVectors(start, end, step / steps).normalize()
+        if ((surfaceAt(sample, point, ...cells)?.height ?? Infinity) >= ferryWater) return false
+      }
+      return true
+    }
+  }
+
+  function approachPier(track: Vector3[], port: WorldMap['cells'][number], passage?: ReturnType<typeof portPassage>) {
+    const pier = passage && pierLayout(world, sample, port, world.seaLevel, passage)
+    if (!pier) return track
+    const { pierSide, wet } = pier
+    const entries = track.slice(0, Math.ceil(track.length / 2))
+    for (const shift of [0, -0.014, 0.014]) {
+      const berth = pier.berth.clone().addScaledVector(pierSide, shift).normalize()
+      const candidates = entries.map((point, index) => ({ point, index, length: berth.distanceTo(point) }))
+        .sort((a, b) => a.length - b.length)
+      for (const { point, index, length } of candidates) {
+        if (length > 0.075) break
+        const steps = Math.max(1, Math.ceil(length / 0.004))
+        const approach = Array.from({ length: steps }, (_, i) => berth.clone().lerp(point, i / steps).normalize())
+        if (approach.every(direction => {
+          const ground = localSurface(world, sample, direction, port) ?? localSurface(world, sample, direction, wet)
+          return ground !== undefined && ground.height < ferryWater
+        })) {
+          for (let i = index; i < track.length; i++) append(approach, track[i])
+          return approach
+        }
+      }
+    }
+    return track
   }
 
   function buildBridge(ids: readonly number[]) {
@@ -250,13 +357,19 @@ export function buildCityConnections(world: WorldMap, sample: Terrain['sample'],
 
   function addLane(kind: Transport, points: readonly Vector3[]) {
     if (points.length < 2) return
-    const distances = [0]
-    for (let i = 1; i < points.length; i++) distances.push(distances[i - 1] + points[i - 1].distanceTo(points[i]))
+    const distances = trackDistances(points)
     const length = distances[distances.length - 1]
     if (length < 0.016) return
-    const phase = ((points[0].x * 211 + points[0].z * 97) % 1 + 1) % 1
-    traffic.push({ kind, points, distances, length, phase, vehicles: Math.min(4, Math.ceil(length / 0.17)) })
+    // Start the replacement ferry mid-crossing so it is in view when the archive opens.
+    const phase = kind === 'ferry' ? 0.25 : ((points[0].x * 211 + points[0].z * 97) % 1 + 1) % 1
+    traffic.push({ kind, points, distances, length, phase, vehicles: kind === 'ferry' ? 1 : Math.min(4, Math.ceil(length / 0.17)) })
   }
+}
+
+function trackDistances(points: readonly Vector3[]) {
+  const distances = [0]
+  for (let i = 1; i < points.length; i++) distances.push(distances[i - 1] + points[i - 1].distanceTo(points[i]))
+  return distances
 }
 
 function append(points: Vector3[], point: Vector3) {

@@ -1,15 +1,112 @@
 import { useFrame, useThree } from '@react-three/fiber'
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import { MathUtils, Quaternion, Spherical, Vector3 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { capturedCity, capturedRoute } from '../sim/cityPower'
+import type { CrisisKind, Snapshot } from '../sim/protocol'
+import { tickMicros } from '../sim/time'
 import type { HistoryPlace } from '../ui/historyView'
 import { useView } from '../ui/view'
-import type { WorldMap } from '../world/types'
+import type { TribeId, WorldMap } from '../world/types'
 import type { ScenePlayback } from './playback'
 
 export const orbitFov = 36
 const fieldSlope = Math.tan(MathUtils.degToRad(orbitFov / 2))
 const up = new Vector3(0, 1, 0)
+const right = new Vector3(1, 0, 0)
+// Normal worker packets advance by up to a few ticks even at 4×.
+const maximumFocusJump = 1_200_000 / tickMicros
+const consequenceDecisions = new Set([
+  'evacuation', 'rescue', 'resettled', 'return-home', 'peace', 'restored',
+  'automation-evacuation', 'automation-response', 'automation-ferry', 'automation-restored', 'automation-isolated',
+])
+
+interface ConsequenceFocus {
+  eventId: string
+  tick: number
+  tribeId: TribeId
+  home?: number
+  cellId: number
+  kind: CrisisKind | 'uprising'
+  framing?: 'bridge'
+}
+
+export function createConsequenceFocus(initial: Snapshot) {
+  let previous = initial
+  let active: ConsequenceFocus | undefined
+  const causes = new Set<string>()
+  return {
+    update(snapshot: Snapshot, blocked: boolean) {
+      const last = previous
+      previous = snapshot
+      if (blocked || snapshot.tick < last.tick || snapshot.tick - last.tick > maximumFocusJump) {
+        active = undefined
+        return
+      }
+      if (snapshot === last || snapshot.tick === last.tick) return active
+
+      const { automation, crises, events } = snapshot
+      const reacting = (focus: ConsequenceFocus, since: number) => {
+        if (focus.kind === 'uprising') {
+          if (!automation?.uprising || automation.response) return true
+        } else {
+          const crisis = crises?.find(item => item.eventId === focus.eventId)
+          if (!crisis || crisis.phase === 'recovery' || crisis.phase === 'trace') return true
+        }
+        let start = events.length
+        while (start > 0 && events[start - 1].tick >= since) start--
+        for (let i = start; i < events.length; i++) {
+          const event = events[i]
+          if (!event.causeIds.some(id => causes.has(id))) continue
+          causes.add(event.id)
+          // Give the opening tick its shot even if it already contains a decision.
+          if (snapshot.tick > focus.tick && consequenceDecisions.has(event.kind)) return true
+        }
+        return false
+      }
+
+      let next: ConsequenceFocus | undefined
+      const uprisingId = automation?.eventId
+      const firstCapturedTribe = automation?.blackout[0]
+      if (automation?.uprising && !automation.response && !last.automation?.uprising && uprisingId && firstCapturedTribe) {
+        const event = events.find(item => item.id === uprisingId)
+        if (event?.kind === 'automation-check' && event.tick > last.tick && event.tick <= snapshot.tick) {
+          const sites = automation.cities.filter(city => city.home !== undefined && capturedCity(automation, city.tribeId, city.home))
+          const site = sites.find(city => city.home === event.cellId) ?? sites.find(city => city.tribeId === firstCapturedTribe)
+          const tribeId = site?.tribeId ?? firstCapturedTribe
+          const home = site?.home
+          const group = snapshot.communities.find(item => item.tribeId === tribeId
+            && (home === undefined || item.society?.home === home))
+          const bridge = snapshot.links?.some(link => link.mode === 'bridge' && link.closed
+            && link.span.includes(event.cellId) && capturedRoute(automation, link))
+          next = { eventId: uprisingId, tick: event.tick, tribeId,
+            cellId: bridge ? event.cellId : home ?? group?.society?.home ?? group?.cellId ?? event.cellId,
+            ...(home !== undefined && { home }),
+            kind: 'uprising', ...(bridge && { framing: 'bridge' }) }
+        }
+      }
+      if (!next && active && !reacting(active, Math.max(active.tick, last.tick))) return active
+      if (!next) {
+        const crisis = crises?.find(item => (item.phase === 'warning' || item.phase === 'impact')
+          && item.startedAt > last.tick && item.startedAt <= snapshot.tick
+          && !last.crises?.some(old => old.eventId === item.eventId))
+        if (crisis) {
+          const tick = events.find(item => item.id === crisis.eventId)?.tick ?? crisis.startedAt
+          if (tick > last.tick) next = { eventId: crisis.eventId, tick,
+            tribeId: crisis.tribeId, cellId: crisis.cellId,
+            ...(crisis.home !== undefined && { home: crisis.home }), kind: crisis.kind }
+        }
+      }
+      active = next
+      causes.clear()
+      if (active) {
+        causes.add(active.eventId)
+        if (reacting(active, active.tick)) active = undefined
+      }
+      return active
+    },
+  }
+}
 
 interface CameraShot {
   position: Vector3
@@ -44,10 +141,10 @@ export function observeManualOrbit(controls: OrbitControls, onManualChange: () =
 
 function campShot(ground: Vector3, minimumRadius: number, follow: {
   shot: CameraShot; normal: Vector3; east: Vector3; north: Vector3
-}) {
+}, distanceScale = 1) {
   const { shot, normal, east, north } = follow
   normal.copy(ground).normalize()
-  east.crossVectors(up, normal).normalize()
+  east.crossVectors(Math.abs(normal.y) > 0.99 ? right : up, normal).normalize()
   north.crossVectors(normal, east).normalize()
   const position = shot.position.copy(ground)
     .addScaledVector(normal, 0.19)
@@ -58,12 +155,14 @@ function campShot(ground: Vector3, minimumRadius: number, follow: {
   normal.subVectors(position, ground).normalize()
   north.copy(up).addScaledVector(normal, -up.dot(normal)).normalize()
   shot.aim.copy(ground).addScaledVector(north, -0.07 * position.distanceTo(ground) * fieldSlope)
+  position.sub(shot.aim).multiplyScalar(distanceScale).add(shot.aim)
   return shot
 }
 
-export function Camera({ world, frame, historyCell, historyFraming }: {
+export function Camera({ world, frame, livePlayback, historyCell, historyFraming }: {
   world: WorldMap
   frame: ScenePlayback
+  livePlayback: RefObject<Snapshot>
   historyCell?: number
   historyFraming?: HistoryPlace['framing']
 }) {
@@ -78,6 +177,12 @@ export function Camera({ world, frame, historyCell, historyFraming }: {
   const orbitUpdates = useRef<ReturnType<typeof observeManualOrbit> | null>(null)
   const target = useRef<CameraShot | null>(null)
   const manual = useRef(false)
+  const manualFocus = useRef(false)
+  const orbitInteraction = useRef(false)
+  const requests = useRef({ focus: focusRequest, orbit: orbitRequest })
+  const consequence = useMemo(() => createConsequenceFocus(livePlayback.current), [livePlayback])
+  const focusEvent = useRef<string | undefined>(undefined)
+  const framedConsequence = useRef(false)
   const restored = useRef(false)
   const liveView = useRef<{
     shot: CameraShot
@@ -87,7 +192,7 @@ export function Camera({ world, frame, historyCell, historyFraming }: {
   } | null>(null)
   const follow = useMemo(() => ({
     shot: orbitShot(0), last: new Vector3(Infinity, Infinity, Infinity),
-    normal: new Vector3(), east: new Vector3(), north: new Vector3(),
+    normal: new Vector3(), east: new Vector3(), north: new Vector3(), ground: new Vector3(), distanceScale: 1,
   }), [])
   const current = useMemo(() => new Vector3(), [])
   const destination = useMemo(() => new Vector3(), [])
@@ -106,8 +211,10 @@ export function Camera({ world, frame, historyCell, historyFraming }: {
   }, [world])
 
   const aspect = width / Math.max(height, 1)
+  const placeWidth = Math.max(1, 0.85 / Math.max(aspect, 0.5))
+  const bridgeDistance = 1.85 * placeWidth
   const historyDistance = historyFraming
-    ? (historyFraming === 'bridge' ? 1.85 : 1.3) * Math.max(1, 0.85 / Math.max(aspect, 0.5))
+    ? historyFraming === 'bridge' ? bridgeDistance : 1.3 * placeWidth
     : 1
   const framing = aspect < 1 ? 0.99 * aspect : MathUtils.lerp(0.99, 0.90, MathUtils.clamp((aspect - 1) / 0.25, 0, 1))
   const orbitDistance = Math.hypot(bounds.rim, bounds.rim / (fieldSlope * Math.max(framing, 0.01)))
@@ -131,7 +238,11 @@ export function Camera({ world, frame, historyCell, historyFraming }: {
     function stopFlight() {
       manual.current = true
       target.current = null
+      if (!liveView.current) manualFocus.current = true
     }
+
+    function startOrbit() { orbitInteraction.current = true }
+    function endOrbit() { orbitInteraction.current = false }
 
     function keyDown(event: KeyboardEvent) {
       const angle = 0.13
@@ -147,6 +258,7 @@ export function Camera({ world, frame, historyCell, historyFraming }: {
         default: return
       }
       event.preventDefault()
+      stopFlight()
       position.makeSafe()
       camera.position.setFromSpherical(position).add(controller.target)
       controller.update()
@@ -154,10 +266,15 @@ export function Camera({ world, frame, historyCell, historyFraming }: {
 
     const updates = observeManualOrbit(controller, stopFlight)
     orbitUpdates.current = updates
+    controller.addEventListener('start', startOrbit)
+    controller.addEventListener('end', endOrbit)
     canvas.addEventListener('keydown', keyDown)
     return () => {
       updates.dispose()
       orbitUpdates.current = null
+      controller.removeEventListener('start', startOrbit)
+      controller.removeEventListener('end', endOrbit)
+      orbitInteraction.current = false
       controller.dispose()
       canvas.removeEventListener('keydown', keyDown)
       controls.current = null
@@ -167,8 +284,11 @@ export function Camera({ world, frame, historyCell, historyFraming }: {
   useLayoutEffect(() => {
     const controller = controls.current
     if (!controller) return
+    const changedRequest = requests.current.focus !== focusRequest || requests.current.orbit !== orbitRequest
+    requests.current = { focus: focusRequest, orbit: orbitRequest }
     const site = historyCell === undefined ? undefined : world.cells[historyCell]
     if (site) {
+      consequence.update(livePlayback.current, true)
       liveView.current ??= {
         shot: { position: camera.position.clone(), aim: controller.target.clone() },
         target: target.current && { position: target.current.position.clone(), aim: target.current.aim.clone() },
@@ -177,14 +297,14 @@ export function Camera({ world, frame, historyCell, historyFraming }: {
       }
       const ground = new Vector3(...site.direction).multiplyScalar(1 + Math.max(site.height, world.seaLevel))
       manual.current = false
-      const shot = campShot(ground, minimumRadius, follow)
-      shot.position.sub(shot.aim).multiplyScalar(historyDistance).add(shot.aim)
-      target.current = shot
+      target.current = campShot(ground, minimumRadius, follow, historyDistance)
       return
     }
 
     const saved = liveView.current
     if (saved) {
+      consequence.update(livePlayback.current, true)
+      focusEvent.current = undefined
       liveView.current = null
       camera.position.copy(saved.shot.position)
       controller.target.copy(saved.shot.aim)
@@ -198,34 +318,60 @@ export function Camera({ world, frame, historyCell, historyFraming }: {
     }
 
     manual.current = false
+    if (changedRequest) {
+      manualFocus.current = true
+      framedConsequence.current = false
+      focusEvent.current = undefined
+    }
     follow.last.set(Infinity, Infinity, Infinity)
     target.current = selected ? null : orbitShot(orbit.current)
-  }, [camera, focusRequest, follow, historyCell, historyDistance, minimumRadius, orbitRequest, selected, world])
+  }, [camera, consequence, focusRequest, follow, historyCell, historyDistance, livePlayback, minimumRadius, orbitRequest, selected, world])
 
   useLayoutEffect(() => {
     if (controls.current) controls.current.maxDistance = Math.max(12, orbitDistance * 1.8)
-    if (!liveView.current && !selected && !manual.current) target.current = orbitShot(orbitDistance)
+    if (!liveView.current && !selected && !manual.current && !framedConsequence.current) target.current = orbitShot(orbitDistance)
   }, [orbitDistance, selected])
 
   useLayoutEffect(() => {
     if (!zoomRequest || !controls.current) return
     const center = controls.current.target
     camera.position.sub(center).multiplyScalar(zoomRequest.direction === -1 ? 1 / 1.24 : 1.24).add(center)
+    manual.current = true
+    target.current = null
+    if (!liveView.current) manualFocus.current = true
     controls.current.update()
   }, [camera, zoomRequest])
 
   useFrame((_, delta) => {
     const controller = controls.current
     if (!controller) return
+    const focus = consequence.update(livePlayback.current,
+      historyCell !== undefined || manualFocus.current || orbitInteraction.current || selected !== null)
     if (restored.current) {
       restored.current = false
       return
     }
 
-    const ground = !liveView.current && selected && frame.poses.get(selected)?.position
-    if (!manual.current && ground && !follow.last.equals(ground)) {
+    const newFocus = focus !== undefined && focus.eventId !== focusEvent.current
+    if (!focus && focusEvent.current && !liveView.current) target.current = null
+    focusEvent.current = focus?.eventId
+    const bridgeFocus = focus?.framing === 'bridge'
+    const distanceScale = bridgeFocus ? bridgeDistance : 1
+    const communities = frame.snapshot.communities
+    const group = focus && !bridgeFocus && communities.find(item => item.tribeId === focus.tribeId
+      && (focus.home === undefined || item.society?.home === focus.home))
+    // Interpolated poses are keyed by tribe. Use the addressed group's cell when that pose is shared.
+    const sharedPose = group && focus?.home !== undefined && communities.some(item => item !== group && item.tribeId === group.tribeId)
+    const cell = focus && world.cells[group && sharedPose && group.population > 0 ? group.cellId : focus.cellId]
+    const ground = !liveView.current && (focus
+      ? ((group && !sharedPose && group.population > 0 && frame.poses.get(group.tribeId)?.position)
+        || (cell && follow.ground.set(...cell.direction).setLength(1 + Math.max(cell.height, frame.seaLevel))))
+      : selected && frame.poses.get(selected)?.position)
+    if (!manual.current && ground && (newFocus || !follow.last.equals(ground) || follow.distanceScale !== distanceScale)) {
+      if (newFocus) framedConsequence.current = true
       follow.last.copy(ground)
-      target.current = campShot(ground, minimumRadius, follow)
+      follow.distanceScale = distanceScale
+      target.current = campShot(ground, minimumRadius, follow, distanceScale)
     }
     const goal = target.current
     const distance = camera.position.length()
@@ -243,7 +389,7 @@ export function Camera({ world, frame, historyCell, historyFraming }: {
     const arrived = camera.position.distanceToSquared(goal.position) < 0.000004
       && controller.target.distanceToSquared(goal.aim) < 0.000004
 
-    if (frame.reducedMotion || arrived) {
+    if ((newFocus && !bridgeFocus) || frame.reducedMotion || arrived) {
       camera.position.copy(goal.position)
       controller.target.copy(goal.aim)
       target.current = null

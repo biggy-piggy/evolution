@@ -6,6 +6,7 @@ import type { DevelopedSettlement } from './population'
 import type { ClimateView, Connection } from './protocol'
 import { isDry } from './route'
 import type { Settlement } from './settlements'
+import { trustBetween, welcomes } from './society'
 import { connect, nearCoast } from './societyTrade'
 import { live } from './societyTravel'
 
@@ -18,7 +19,9 @@ function receiveRefugees(groups: DevelopedSettlement[], map: WorldMap, log: Chro
     if (guest.population === 0 || guest.nextCellId !== null || !isDry(map, guest.cellId)
       || (guest.task !== 'refuge' && guest.task !== 'detour') || guest.food >= guest.population * 0.55) continue
     const hostIndex = groups.findIndex(host => host.tribeId !== guest.tribeId && host.population > 0
-      && host.home === guest.cellId && host.cellId === guest.cellId && host.food > host.population * 0.85)
+      && host.home === guest.cellId && host.cellId === guest.cellId
+      // A neutral host can still admit an exhausted refugee already at its door.
+      && (welcomes(host, guest) || (trustBetween(host, guest) === 0 && host.food > host.population * 0.85)))
     if (hostIndex === -1) continue
     const host = groups[hostIndex]
     const population = host.population + guest.population
@@ -40,6 +43,7 @@ function receiveRefugees(groups: DevelopedSettlement[], map: WorldMap, log: Chro
       development: { ...guest.development, materials: 0, cargo: undefined, populationRemainder: 0 },
     }
     log.record({ kind: 'merge', participants: [guest.tribeId, host.tribeId], cellId: guest.cellId,
+      homes: [guest.home, host.home],
       title: 'Общины объединились', reason: 'Переселенцы получили убежище и принесли знания и опыт в новое поселение.' },
     ['retreat', 'migration', 'trade'])
   }

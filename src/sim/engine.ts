@@ -3,10 +3,14 @@ import { randomStream } from '../world/random'
 import { tribes } from '../world/types'
 import type { TribeId, WorldMap } from '../world/types'
 import { chronicle } from './events'
+import { stepAutomation } from './automation'
+import { stepCrises, type RiskState } from './disasters'
+import { affectedMap } from './impact'
+import { updateSocieties } from './society'
 import { updateClimate } from './climate'
 import { evolve, foundSocieties } from './evolution'
 import { describeCommunity, remember } from './history'
-import type { Snapshot, StoryEvent, Waterwork } from './protocol'
+import type { Crisis, Snapshot, StoryEvent, Waterwork } from './protocol'
 import { establish, moveSettlements, shoreForecastTicks } from './settlements'
 import type { Settlement, SettlementOptions } from './settlements'
 import { finalTick } from './time'
@@ -22,6 +26,9 @@ export interface SimState extends Snapshot {
   readonly map: WorldMap
   /** Untouched terrain for seasonal recovery. Scripted crossings use their own water curve. */
   readonly geography?: WorldMap
+  /** Seasonal geography without temporary damage to food or routes. */
+  readonly seasonalMap?: WorldMap
+  readonly risks?: RiskState
   readonly endTick: number
   readonly highWater: number
   readonly climate?: Climate
@@ -55,11 +62,13 @@ export function newGame(seed: string): SimState {
   })
 }
 
-export function snapshotOf({ tick, seaLevel, communities, events, weather, links, history, coastline }: SimState): Snapshot {
+export function snapshotOf({ tick, seaLevel, communities, events, weather, links, history, coastline, crises, automation }: SimState): Snapshot {
   return {
     tick, seaLevel, events,
     communities: communities.map(describeCommunity),
     ...(weather && { weather, links, history, coastline }),
+    ...(crises && { crises }),
+    ...(automation && { automation }),
   }
 }
 
@@ -73,20 +82,45 @@ function waterAt(tick: number, climate: Climate): number {
   return level
 }
 
+function breachedDam(crises?: readonly Crisis[]) {
+  return crises?.find(crisis => crisis.kind === 'damBreak'
+    && (crisis.phase === 'impact' || crisis.phase === 'recovery'))?.tribeId
+}
+
+function waterworks(groups: readonly Settlement[], breached?: TribeId): Waterwork[] {
+  const works: Waterwork[] = []
+  for (const { tribeId, society, population } of groups) {
+    if (!population || !society?.waterworks || society.mergedInto) continue
+    works.push({ ...society.waterworks, canal: society.buildings.includes('canal'),
+      dam: tribeId !== breached && society.buildings.includes('dam') })
+  }
+  return works
+}
+
 function step(state: SimState): SimState {
   const tick = state.tick + 1
   const log = chronicle(tick, state.events)
   if (state.geography) {
-    const works: Waterwork[] = []
-    for (const { society, population } of state.communities) {
-      if (population && society?.waterworks && !society.mergedInto) {
-        works.push({ ...society.waterworks, canal: society.buildings.includes('canal'),
-          dam: society.buildings.includes('dam') })
-      }
-    }
-    const { map, weather, nextWater } = updateClimate(state.geography, state.map, tick, state.weather, works)
-    const development = evolve(state.communities, state.links ?? [], state.rngState, map, weather, tick, nextWater, log)
-    return { ...state, tick, map, weather, seaLevel: map.seaLevel, ...development, events: log.events }
+    const previousBreach = breachedDam(state.crises)
+    const climate = updateClimate(
+      state.geography, state.seasonalMap ?? state.map, tick, state.weather, waterworks(state.communities, previousBreach),
+    )
+    const { communities, crises, risks } = stepCrises(state, climate.map, climate.weather, tick, log)
+    // At a breach or repair, both the archive and this tick's travellers must see the new flow.
+    const breach = breachedDam(crises)
+    const { map: season, weather, nextWater } = breach === previousBreach ? climate
+      : updateClimate(state.geography, climate.map, tick, climate.weather, waterworks(communities, breach))
+    const current = { ...state, tick, map: season, seaLevel: season.seaLevel, communities, weather, crises, risks,
+      events: log.events }
+    // Close routes before settling cargo due on this very tick.
+    const automation = stepAutomation(current, log)
+    const ferryCell = automation?.response === 'ferry'
+      ? log.events.find(event => event.id === automation.eventId)?.cellId : undefined
+    const map = affectedMap(season, crises, automation, tick, ferryCell, risks?.floodedHomes)
+    const development = evolve(communities, state.links ?? [], state.rngState, map, weather, tick, nextWater, log)
+    const next = { ...current, ...development, map, seasonalMap: map === season ? undefined : season,
+      automation, events: log.events }
+    return { ...next, communities: updateSocieties(state, next, log), events: log.events }
   }
   const seaLevel = state.climate ? waterAt(tick, state.climate) : state.seaLevel
   const map = seaLevel === state.seaLevel ? state.map : { ...state.map, seaLevel }
@@ -112,23 +146,31 @@ function step(state: SimState): SimState {
     { next: nextWater, high: state.highWater, flooded: shoreline ? seaLevel >= shoreline.sill : undefined },
     log,
   )
-  return { ...state, tick, map, seaLevel, ...movement, events: log.events }
+  const next = { ...state, tick, map, seaLevel, ...movement, events: log.events }
+  return { ...next, communities: updateSocieties(state, next, log), events: log.events }
 }
 
 function finish(state: SimState): SimState {
   if (state.geography) {
     const population = state.communities.reduce((total, group) => total + group.population, 0)
-    const bridge = state.links?.find(link => link.mode === 'bridge')
+    const bridge = state.links?.find(link => link.ferryActive) ?? state.links?.find(link => link.mode === 'bridge')
     const crossing = bridge?.span[Math.floor(bridge.span.length / 2)]
     const landmark = state.events.find(event => event.kind === 'bridge'
       && bridge && event.participants.includes(bridge.from) && event.participants.includes(bridge.to))
+    const outcome = state.automation?.eventId
+      ? state.events.find(event => event.id === state.automation?.eventId) : undefined
+    const summary = state.automation?.uprising
+      ? state.automation.response === 'ferry' ? 'Мост закрыт. Рыбаки вернули связь между берегами.'
+        : outcome?.reason ?? ''
+      : bridge?.closed ? 'Переправа через мост прервана.'
+      : bridge ? 'Мост связывает два берега.' : ''
     const event: StoryEvent = {
       id: 'finished', tick: state.tick, kind: 'finished', title: 'Партия завершена',
       participants: state.communities.map(group => group.tribeId),
-      cellId: crossing ?? state.communities[0].society?.home ?? state.communities[0].cellId,
-      reason: (bridge ? 'Мост связывает два берега. ' : '') +
+      cellId: crossing ?? outcome?.cellId ?? state.communities[0].society?.home ?? state.communities[0].cellId,
+      reason: (summary ? summary + ' ' : '') +
         'Население планеты — ' + population.toLocaleString('ru-RU') + '. Выберите народ, чтобы увидеть историю его земли.',
-      causeIds: landmark ? [landmark.id] : [],
+      causeIds: [...new Set([landmark, outcome].flatMap(cause => cause ? [cause.id] : []))],
     }
     return { ...state, events: [...state.events, event] }
   }

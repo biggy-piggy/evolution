@@ -3,6 +3,7 @@ import type { Biome, TribeId, WorldMap } from '../world/types'
 export type Speed = 1 | 2 | 4
 
 export interface Community {
+  memory?: SocialMemory
   society?: Society
   tribeId: TribeId
   cellId: number
@@ -23,13 +24,17 @@ export interface StoryEvent {
   tick: number
   kind: string
   participants: readonly TribeId[]
+  /** Home cells in participant order. A meeting or a landing may be elsewhere. */
+  homes?: readonly [number, number]
+  /** Addresses at the time of this exchange, in participant order. */
+  trade?: { homes: readonly [number, number]; sender: 0 | 1 }
   cellId: number
   reason: string
   causeIds: readonly string[]
   title: string
 }
 
-export interface Snapshot {
+export interface Snapshot extends Consequences {
   weather?: ClimateView
   links?: readonly Connection[]
   history?: readonly PlaceFrame[]
@@ -89,6 +94,7 @@ export interface Waterwork {
   dam: boolean
 }
 export interface Society {
+  nuclear?: 'operating' | 'stopped'
   home: number
   ancestry: readonly TribeId[]
   mergedInto?: TribeId
@@ -104,6 +110,10 @@ export interface Society {
   local: Weather & { biome: Biome; freshWater: boolean; food: number }
 }
 export interface Connection {
+  closed?: boolean
+  ferryActive?: boolean
+  /** Temporary trail used by caravans while the built road remains closed. */
+  detour?: readonly number[]
   from: TribeId
   to: TribeId
   /** Consecutive cells from one settlement to the other. */
@@ -114,11 +124,68 @@ export interface Connection {
   span: readonly number[]
 }
 
-export interface PlaceFrame {
+export interface PlaceFrame extends Consequences {
   tick: number
   seaLevel: number
   events: readonly string[]
   communities: readonly Community[]
   links: readonly Connection[]
   weather: ClimateView
+}
+
+// Current and archived views share these small, immutable records.
+export interface SocialMemory {
+  relations: readonly { tribeId: TribeId; trust: number; sourceEventId: string; reason: string }[]
+  beliefs: readonly Belief[]
+  moodUntil?: number
+  moodReason?: string
+}
+
+export interface Belief {
+  name: string
+  cellId: number
+  sourceEventId: string
+  foundedAt: number
+  hospitality: boolean
+  reason: string
+  practice: string
+}
+
+export type CrisisKind = 'earthquake' | 'eruption' | 'tsunami' | 'flood' | 'fire' | 'war' | 'damBreak' | 'plantAccident'
+export interface Crisis {
+  kind: CrisisKind
+  phase: 'warning' | 'impact' | 'recovery' | 'trace'
+  eventId: string
+  /** Concrete impact, distinct from an earlier warning that started this episode. */
+  impactId?: string
+  /** Home of the community in danger, which can differ from the epicentre. */
+  home?: number
+  tribeId: TribeId
+  other?: TribeId
+  otherHome?: number
+  cellId: number
+  cells: readonly number[]
+  startedAt: number
+  until: number
+  refuge?: number
+  losses?: number
+  evacuated?: number
+  blackout?: boolean
+  forecast?: boolean
+}
+
+export type Authority = 'advice' | 'city' | 'defense'
+export interface Automation {
+  cities: readonly { tribeId: TribeId; home?: number; level: Authority; forecasts: number }[]
+  checked: boolean
+  level?: Authority
+  uprising: boolean
+  blackout: readonly TribeId[]
+  response?: 'ferry' | 'restored' | 'isolated'
+  eventId?: string
+}
+
+export interface Consequences {
+  crises?: readonly Crisis[]
+  automation?: Automation
 }

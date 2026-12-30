@@ -2,13 +2,14 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Mesh, Vector3 } from 'three'
 import type { ScenePlayback } from '../scene/playback'
+import { activeDetour, connectionAt } from './connectionView'
 import type { HistoryPlace } from './historyView'
 
 const trailBase = new Color('#242529')
 const trailDash = new Color('#ffd47e')
 const dashSpacing = 0.017
 
-function routeGeometry(frame: ScenePlayback, place: HistoryPlace) {
+export function routeGeometry(frame: ScenePlayback, place: HistoryPlace) {
   const { snapshot, world } = frame
   const positions: number[] = []
   const colors: number[] = []
@@ -75,7 +76,10 @@ function routeGeometry(frame: ScenePlayback, place: HistoryPlace) {
     }
   }
   for (const link of snapshot.links ?? []) {
-    if (link.mode !== 'bridge' && (link.path.includes(place.cellId) || link.span.includes(place.cellId))) {
+    if (!connectionAt(link, place.cellId)) continue
+    const detour = activeDetour(link)
+    if (detour) addPath(detour, false)
+    else if (!link.closed && link.mode !== 'bridge') {
       addPath(link.path, link.mode === 'ferry')
     }
   }

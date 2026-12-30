@@ -2,6 +2,7 @@ import { Object3D, Vector3 } from 'three'
 import type { Connection, Snapshot, Society } from '../sim/protocol'
 import { tribes, type Cell, type TribeId, type WorldMap } from '../world/types'
 import { CityGeometry, localSurface, radialOffset, surfaceAt, tangent } from './cityGeometry'
+import { cityBlackout } from './planetWeather'
 import { randomFor, rgb, type Terrain, type Vec3 } from './terrain'
 
 export interface Stroll {
@@ -67,7 +68,7 @@ export function siteLayoutKey(world: WorldMap, snapshot: Snapshot) {
     const works = waterworksLayout(world, snapshot, society)
     return [group.tribeId, society.home, society.buildings.join(','), society.port,
       society.buildings.includes('city') ? density(group.population) : 0,
-      works && [works.source.id, works.outlet.id, works.wet]]
+      works && [works.source.id, works.outlet.id, works.wet], cityBlackout(snapshot, group.tribeId, society.home, society.port)]
   })
   return JSON.stringify([cityEra(snapshot.tick) < 3, links, sites])
 }
@@ -91,6 +92,7 @@ export function buildCitySites(world: WorldMap, sample: Terrain['sample'], snaps
     const society = group.society
     const home = society && world.cells[society.home]
     if (!society || !home || group.population <= 0 || society.mergedInto) continue
+    geo.electrified = !cityBlackout(snapshot, group.tribeId, society.home, society.port)
     // Use a fixed placement shoreline per site. The ocean can cover buildings
     // during a flood without reordering plots or moving the whole neighborhood.
     const sea = Math.min(world.seaLevel, home.height - 0.004)
@@ -287,9 +289,7 @@ export function buildCitySites(world: WorldMap, sample: Terrain['sample'], snaps
     }
 
     if (port) {
-      const passage = snapshot.links?.find(link => link.span[0] === port.id || link.span.at(-1) === port.id)
-      const water = passage?.span[0] === port.id ? passage?.span[1] : passage?.span.at(-2)
-      addPier(world, sample, geo, port, world.seaLevel, origin, water, passage?.mode === 'bridge', corridors)
+      addPier(world, sample, geo, port, world.seaLevel, origin, portPassage(snapshot.links, port.id), corridors)
     }
 
     if (works) addWaterworks(sample, geo, works, origin)
@@ -350,30 +350,63 @@ function corridorDistance(point: Vector3, edge: Corridor) {
   return probe.addScaledVector(edge.delta, -t).lengthSq()
 }
 
-function addPier(world: WorldMap, sample: Terrain['sample'], geo: CityGeometry, port: Cell, sea: number, origin: Object3D,
-  connectedWater: number | undefined, hasBridge: boolean, corridors: readonly Corridor[]) {
-  const shore = new Vector3(...port.direction)
-  const wet = (connectedWater === undefined ? undefined : world.cells[connectedWater])
+export function portPassage(links: Snapshot['links'], port: number) {
+  const passage = links?.find(link => link.span[0] === port || link.span.at(-1) === port)
+  return {
+    water: passage?.span[0] === port ? passage?.span[1] : passage?.span.at(-2),
+    bridge: passage?.mode === 'bridge',
+  }
+}
+
+export function pierLayout(world: WorldMap, sample: Terrain['sample'], port: Cell, sea: number,
+  passage: ReturnType<typeof portPassage>) {
+  const land = new Vector3(...port.direction)
+  const wet = (passage.water === undefined ? undefined : world.cells[passage.water])
     ?? port.neighbors.map(id => world.cells[id]).filter(cell => cell && cell.height <= sea)
       .sort((a, b) => b.height - a.height)[0]
   if (!wet) return
-  const water = new Vector3(...wet.direction)
-  const along = water.clone().sub(shore).projectOnPlane(shore).normalize()
-  const pierSide = new Vector3().crossVectors(shore, along).normalize()
-  const shift = hasBridge ? 0.026 : 0
-  shore.addScaledVector(pierSide, shift).normalize()
-  water.addScaledVector(pierSide, shift).normalize()
-  const at = shore.clone()
-  let previous = at.clone()
-  for (let i = 0; i <= 30; i++) {
-    at.lerpVectors(shore, water, i / 30).normalize()
-    const ground = surfaceAt(sample, at, port, wet)
-    if (ground && ground.height <= sea + 0.001) break
-    previous.copy(at)
+  const channel = new Vector3(...wet.direction)
+  const along = channel.clone().sub(land).projectOnPlane(land).normalize()
+  const pierSide = new Vector3().crossVectors(land, along).normalize()
+  const height = (point: Vector3) => (localSurface(world, sample, point, port)
+    ?? localSurface(world, sample, point, wet))?.height
+  const preferred = locate(passage.bridge ? 0.026 : 0, 0.026)
+  if (!passage.bridge || wetBerth(preferred)) return preferred
+  // A fixed lateral shift can place a pier on the bank of a narrow channel.
+  for (const shift of [-0.026, 0.013, -0.013, 0]) {
+    for (const length of [0.026, 0.012]) {
+      const pier = locate(shift, length)
+      if (wetBerth(pier)) return pier
+    }
   }
-  const bank = surfaceAt(sample, previous, port, wet)
-  const start = previous.multiplyScalar(1 + Math.max(bank?.height ?? sea, sea + 0.003))
-  const end = at.clone().addScaledVector(along, 0.026).normalize().multiplyScalar(1 + sea + 0.0042)
+  return preferred
+
+  function wetBerth(pier: ReturnType<typeof locate>) {
+    return (height(pier.berth) ?? Infinity) < sea
+  }
+
+  function locate(shift: number, length: number) {
+    const shore = land.clone().addScaledVector(pierSide, shift).normalize()
+    const water = channel.clone().addScaledVector(pierSide, shift).normalize()
+    const at = shore.clone(), previous = shore.clone()
+    for (let i = 0; i <= 30; i++) {
+      at.lerpVectors(shore, water, i / 30).normalize()
+      if ((height(at) ?? Infinity) <= sea + 0.001) break
+      previous.copy(at)
+    }
+    const ground = height(previous)
+    const start = previous.multiplyScalar(1 + Math.max(ground ?? sea, sea + 0.003))
+    const end = at.clone().addScaledVector(along, length).normalize().multiplyScalar(1 + sea + 0.0042)
+    const berth = end.clone().normalize().addScaledVector(along, 0.010).normalize()
+    return { shore, pierSide, along, start, end, berth, wet }
+  }
+}
+
+function addPier(world: WorldMap, sample: Terrain['sample'], geo: CityGeometry, port: Cell, sea: number, origin: Object3D,
+  passage: ReturnType<typeof portPassage>, corridors: readonly Corridor[]) {
+  const pier = pierLayout(world, sample, port, sea, passage)
+  if (!pier) return
+  const { shore, pierSide, along, start, end } = pier
   geo.beam(start, end, 0.012, 0.0033, 0x997251)
   geo.orient(origin, end, along)
   geo.local('box', origin, [0, -0.001, 0], [0.040, 0.0035, 0.008], 0x9e836c)

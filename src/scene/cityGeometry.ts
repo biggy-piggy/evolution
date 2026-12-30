@@ -2,7 +2,8 @@ import { Matrix4, Object3D, Vector3 } from 'three'
 import type { Cell, WorldMap } from '../world/types'
 import type { Terrain, Vec3 } from './terrain'
 
-export type CityShape = 'box' | 'roof' | 'cylinder' | 'cone' | 'panel' | 'lamp' | 'halo' | 'light-strip' | 'cable' | 'shadow' | 'moored' | 'shelter' | 'hearth' | 'flame'
+export type CityShape = 'box' | 'roof' | 'cylinder' | 'cone' | 'panel' | 'panel-dark' | 'lamp' | 'halo'
+  | 'light-strip' | 'cable' | 'cable-dark' | 'shadow' | 'moored' | 'shelter' | 'hearth' | 'flame'
 export interface CityPart {
   readonly matrix: Matrix4
   readonly tint: number
@@ -37,6 +38,7 @@ export class CityGeometry {
   readonly parts = new Map<CityShape, CityPart[]>()
   readonly positions: number[] = []
   readonly colors: number[] = []
+  electrified = true
   private readonly object = new Object3D()
   private readonly goal = new Vector3()
 
@@ -111,6 +113,17 @@ export class CityGeometry {
   }
 
   private store(shape: CityShape, tint: number) {
+    if (!this.electrified) {
+      if (shape === 'lamp' || shape === 'halo' || shape === 'light-strip') return
+      if (shape === 'panel') {
+        shape = 'panel-dark'
+        tint = 0x303d49
+      }
+      if (shape === 'cable') {
+        shape = 'cable-dark'
+        tint = 0x736467
+      }
+    }
     this.object.updateMatrix()
     const part = { matrix: this.object.matrix.clone(), tint }
     const items = this.parts.get(shape)
