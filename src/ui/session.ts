@@ -166,6 +166,28 @@ export function createSession(
     post({ type: 'pause', sessionId, ...(pendingPause && { pauseId: pendingPause }) })
   }
 
+  // Switching worlds terminates the current Worker. Give its pause transaction
+  // a chance to finish, including when a manual pause is already in flight.
+  async function saveBeforeSwitch() {
+    if (state.status !== 'ready' || state.options.stock !== null || state.save?.kind === 'warning') return
+    if (!state.paused && !state.present) pauseLive()
+    if (pendingPause === undefined) return
+    const id = sessionId
+    await new Promise<void>(resolve => {
+      function finish() {
+        clearTimeout(timeout)
+        listeners.delete(check)
+        resolve()
+      }
+      function check() {
+        if (id !== sessionId || state.status !== 'ready' || pendingPause === undefined || state.save?.kind === 'warning') finish()
+      }
+      const timeout = setTimeout(finish, 6000)
+      listeners.add(check)
+      check()
+    })
+  }
+
   function seek(request: number) {
     if (!Number.isFinite(request) || (state.status !== 'ready' && state.status !== 'finished') || !state.world) return
     if (!state.present && !state.paused) pauseLive()
@@ -289,6 +311,7 @@ export function createSession(
     },
     start,
     seek,
+    saveBeforeSwitch,
     dispose() {
       stopClock()
       release(true)

@@ -263,3 +263,20 @@ it('восстанавливает точное состояние берега 
     expect(saved.outlets).toBe(weather.outlets)
   }
 })
+
+it('дожидается подтверждения текущей паузы перед переходом в другой мир', async () => {
+  const { session, workers } = setup()
+  session.start({ seed: 'eyra', stock: null }, false)
+  const [worker] = workers
+  worker.reply({ type: 'ready', sessionId: 1, map, snapshot: snapshot(70) })
+  session.togglePause()
+  let done = false
+  const saved = session.saveBeforeSwitch().then(() => { done = true })
+  expect(worker.commands.at(-1)).toMatchObject({ type: 'pause', pauseId: 1 })
+  worker.reply({ type: 'save', sessionId: 1, save: { kind: 'saved', tick: 70 } })
+  await Promise.resolve()
+  expect(done).toBe(false)
+  worker.reply({ type: 'save', sessionId: 1, save: { kind: 'saved', tick: 70, pauseId: 1 } })
+  await saved
+  expect(session.getState().paused).toBe(true)
+})

@@ -77,7 +77,7 @@ function Sunrise() {
   )
 }
 
-export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef, resetSeed, onRestart, onAlternate,
+export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef, onPrevious, onRestart, onAlternate,
   history, onOpenHistory, onSeek, seekId }: {
   onSeek?: (tick: number) => void
   seekId?: number
@@ -87,7 +87,7 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
   selected: TribeId | null
   finished: boolean
   eventRef: Ref<HTMLElement>
-  resetSeed: () => void
+  onPrevious?: () => void
   onRestart: () => void
   onAlternate: () => void
   history?: {
@@ -204,7 +204,11 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
         </div>
         <div id="world-options" className={styles.footerOptions} data-open={moreOpen} data-marker-obstacle>
           <PlaybackActions stock={stock} onRestart={onRestart} onAlternate={onAlternate} />
-          {stock === null && <button type="button" className={`${styles.control} ${styles.restoreEyra}`} onClick={resetSeed}>Вернуть Эйру</button>}
+          {stock === null && onPrevious && (
+            <button type="button" className={`${styles.control} ${styles.previousWorld}`} onClick={onPrevious}>
+              Вернуть прошлый мир
+            </button>
+          )}
         </div>
         <EpochTimeline tick={history?.frame.tick ?? tick} inspected={history ? null : epoch}
           available={history?.frames.map(frame => frame.tick)}

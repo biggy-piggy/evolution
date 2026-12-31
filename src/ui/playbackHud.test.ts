@@ -25,7 +25,7 @@ const noop = () => {}
 
 function hud(mode: 80 | 10 | null, current = snapshot, selected: TribeId | null = null, map = world) {
   return renderToStaticMarkup(createElement(OrbitHud, {
-    world: map, snapshot: current, selected, stock: mode, finished: false, eventRef: createRef<HTMLElement>(), resetSeed: noop, onRestart: noop, onAlternate: noop,
+    world: map, snapshot: current, selected, stock: mode, finished: false, eventRef: createRef<HTMLElement>(), onRestart: noop, onAlternate: noop,
   }))
 }
 

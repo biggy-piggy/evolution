@@ -158,6 +158,22 @@ function transact<T>(
   })
 }
 
+// Before visit tracking, saves had no timestamps. Only a single other world
+// is unambiguous. Read keys, never the large recordings, for this lookup.
+export async function onlyOtherSavedWorld(seed: string, signal: AbortSignal) {
+  const db = await openStorage(signal)
+  try {
+    signal.throwIfAborted()
+    const keys = await transact<IDBValidKey[]>(db, signal, 'readonly', ({ games, read }, result) => {
+      read(games.getAllKeys(undefined, 3), result)
+    })
+    const others = keys.filter(key => key !== seed)
+    if (others.length === 1 && typeof others[0] === 'string') return others[0]
+  } finally {
+    db.close()
+  }
+}
+
 export function readCheckpoint(db: IDBDatabase, signal: AbortSignal, seed: string) {
   return transact<{ metadata: Metadata | undefined; snapshot: unknown }>(db, signal, 'readonly', (stores, result) => {
     readMetadata(stores, seed, metadata => {

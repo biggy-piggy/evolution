@@ -27,9 +27,9 @@ import { crossingStart, PlaybackControls } from './ui/Timeline'
 import { WorldMarkers, type MarkerElements } from './ui/WorldMarkers'
 import { returnToOrbit, useView } from './ui/view'
 import { worldName } from './ui/worldName'
+import { usePreviousWorld } from './ui/usePreviousWorld'
 import styles from './App.module.css'
 
-const originalWorld = { seed: 'eyra', stock: null } as const
 const crossing = { seed: 'eyra', stock: 80 } as const
 const years = new Intl.NumberFormat('ru')
 type SceneProps = ComponentProps<typeof import('./ui/WorldScene').WorldScene>
@@ -72,6 +72,8 @@ export default function App() {
   const live = present ?? snapshot
   const finished = status === 'finished' && !present
   const { seed, stock } = options
+  const previous = usePreviousWorld(stock === null && (status === 'ready' || status === 'finished') ? seed : undefined)
+  const navigation = useRef(0)
   const [Scene, setScene] = useState<NamedExoticComponent<SceneProps>>()
   const [moduleFailed, setModuleFailed] = useState(false)
   const [graphics, setGraphics] = useState<GraphicsStatus>('checking')
@@ -99,6 +101,7 @@ export default function App() {
   }, [updateVisibility])
 
   const restart = useCallback((next: SessionOptions, fresh = false) => {
+    navigation.current += 1
     newWorldDialog.current?.close()
     copyRevision.current += 1
     setCopied(undefined)
@@ -133,6 +136,7 @@ export default function App() {
     window.addEventListener('popstate', onPopState)
     document.addEventListener('visibilitychange', updateVisibility)
     return () => {
+      navigation.current += 1
       copyRevision.current += 1
       window.removeEventListener('popstate', onPopState)
       document.removeEventListener('visibilitychange', updateVisibility)
@@ -153,7 +157,10 @@ export default function App() {
     setAttempt(value => value + 1)
   }
 
-  function changeSession(next: SessionOptions, fresh = false) {
+  async function changeSession(next: SessionOptions, fresh = false) {
+    const request = ++navigation.current
+    await session.saveBeforeSwitch()
+    if (request !== navigation.current) return
     const nextUrl = sessionUrl(window.location.href, next)
     if (window.location.href !== nextUrl) window.history.pushState(null, '', nextUrl)
     restart(next, fresh)
@@ -164,6 +171,7 @@ export default function App() {
   }
 
   function requestNewWorld(event: SyntheticEvent<HTMLButtonElement>) {
+    navigation.current += 1
     // WebKit does not focus a clicked button before the dialog saves its return target.
     event.currentTarget.focus({ preventScroll: true })
     newWorldDialog.current?.showModal()
@@ -172,6 +180,7 @@ export default function App() {
 
   function cancelNewWorld(event: SyntheticEvent) {
     event.preventDefault()
+    navigation.current += 1
     newWorldDialog.current?.close()
     updateVisibility()
   }
@@ -354,7 +363,8 @@ export default function App() {
             <OrbitHud
               world={world.map} snapshot={snapshot} stock={stock} selected={selected} finished={finished}
               onSeek={session.seek} seekId={state.seekId}
-              eventRef={eventRef} resetSeed={() => changeSession(originalWorld)}
+              eventRef={eventRef}
+              onPrevious={previous ? () => changeSession({ seed: previous, stock: null }) : undefined}
               onOpenHistory={openHistory}
               history={browsingHistory && history && historyFrame && historyFrames ? {
                 place: history.place, frame: historyFrame, frames: historyFrames, close: closeHistory,
