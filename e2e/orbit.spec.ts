@@ -1,9 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
+import { startNewWorld } from './newWorld'
 
 test.use({ viewport: { width: 960, height: 540 } })
 
 declare global {
   interface Window {
+    onWorldShare(data: ShareData): Promise<void>
+    onWorldCopy(text: string): Promise<void>
     orbitDraws: number
     orbitClipboard: {
       requestedUrl?: string
@@ -102,7 +105,7 @@ test('A3: новые миры меняют seed, ссылки открывают
   const newWorld = page.getByRole('button', { name: 'Новый мир', exact: true })
 
   const drawsOnEyra = await drawCount(page)
-  await newWorld.click()
+  await startNewWorld(page)
   await expect(page).toHaveURL(url => {
     const seed = url.searchParams.get('seed')
     return Boolean(seed && seed !== 'eyra')
@@ -116,7 +119,7 @@ test('A3: новые миры меняют seed, ссылки открывают
   const randomName = await worldName.innerText()
 
   const drawsOnFirstWorld = await drawCount(page)
-  await newWorld.click()
+  await startNewWorld(page)
   await expect(page).toHaveURL(url => {
     const seed = url.searchParams.get('seed')
     return Boolean(seed && seed !== 'eyra' && seed !== randomSeed)
@@ -301,6 +304,7 @@ test('A3: запоздалый отказ копирования старой с
   await page.addInitScript(() => {
     const clipboard: Window['orbitClipboard'] = {}
     window.orbitClipboard = clipboard
+    Object.defineProperty(navigator, 'share', { value: undefined })
     Object.defineProperty(navigator.clipboard, 'writeText', {
       configurable: true,
       value: (url: string) => {
@@ -315,12 +319,12 @@ test('A3: запоздалый отказ копирования старой с
   await expectRendered(page)
 
   const eyraUrl = page.url()
-  await page.getByRole('button', { name: 'Скопировать ссылку с seed', exact: true }).click()
+  await page.getByRole('button', { name: 'Поделиться', exact: true }).click()
   await expect.poll(() => page.evaluate(() => window.orbitClipboard.requestedUrl)).toBe(eyraUrl)
 
   const drawsOnEyra = await drawCount(page)
   const newWorld = page.getByRole('button', { name: 'Новый мир', exact: true })
-  await newWorld.click()
+  await startNewWorld(page)
   await expect(page).toHaveURL(url => {
     const seed = url.searchParams.get('seed')
     return Boolean(seed && seed !== 'eyra')
@@ -393,4 +397,48 @@ test('Народы · доступны все 15 стоянок из списк�
     await expect(page.getByRole('heading', { name: names[0], exact: true })).toBeVisible()
   }
   expect(errors).toEqual([])
+})
+
+test('Новый мир · отмена и Escape сохраняют партию, выбор племени и фокус', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./?seed=eyra')
+  const url = page.url()
+  const trigger = page.getByRole('button', { name: 'Новый мир', exact: true })
+  const tribe = page.getByRole('button', { name: 'Ару', exact: true })
+  await tribe.click()
+  for (const escape of [false, true]) {
+    await trigger.click()
+    const dialog = page.getByRole('dialog', { name: 'Создать новый мир?' })
+    const cancel = dialog.getByRole('button', { name: 'Отмена' })
+    await expect(cancel).toBeFocused()
+    if (escape) await page.keyboard.press('Escape')
+    else await cancel.click()
+    await expect(dialog).toBeHidden()
+    await expect(trigger).toBeFocused()
+    await expect(page).toHaveURL(url)
+    await expect(tribe).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('button', { name: 'Пуск', exact: true })).toBeEnabled()
+  }
+})
+
+test('Поделиться · передаёт ссылку на мир, отмена не копирует её, без меню работает буфер', async ({ page }) => {
+  const shared: ShareData[] = []
+  const copied: string[] = []
+  await page.exposeFunction('onWorldShare', (data: ShareData) => shared.push(data))
+  await page.exposeFunction('onWorldCopy', (url: string) => copied.push(url))
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: async (data: ShareData) => {
+      await window.onWorldShare(data)
+      throw new DOMException('Cancel', 'AbortError')
+    } })
+    Object.defineProperty(navigator.clipboard, 'writeText', { value: window.onWorldCopy })
+  })
+  await page.goto('./?seed=19')
+  const share = page.getByRole('button', { name: 'Поделиться', exact: true })
+  await share.click({ timeout: 5000 })
+  await expect.poll(() => shared).toMatchObject([{ url: page.url() }])
+  await page.evaluate(() => { Object.defineProperty(navigator, 'share', { value: undefined }) })
+  await share.click()
+  await expect(page.getByRole('status').filter({ hasText: 'Ссылка скопирована' })).toBeVisible()
+  expect(copied).toEqual([page.url()])
 })

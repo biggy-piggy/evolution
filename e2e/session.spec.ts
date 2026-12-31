@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { startNewWorld } from './newWorld'
 import type { SimState } from '../src/sim/engine'
 import type { Reply, Snapshot } from '../src/sim/protocol'
 import type { TribeId } from '../src/world/types'
@@ -500,7 +501,7 @@ async function expectWarning(page: Page, expectedMessage?: string) {
 
 async function startAnotherWorld(page: Page) {
   const previous = new URL(page.url()).searchParams.get('seed')
-  await button(page, 'Новый мир').click()
+  await startNewWorld(page)
   await expect.poll(() => new URL(page.url()).searchParams.get('seed')).not.toBe(previous)
   const next = new URL(page.url()).searchParams.get('seed')
   expect(next).toBeTruthy()
@@ -718,4 +719,21 @@ test('Народы · 15 племён сохраняют имена и пози�
   await expectPopulation(page, names[14], start.population[14].population)
   await button(page, 'К настоящему').click()
   expect((await live(page)).events).toEqual(saved.events)
+})
+
+test('Новый мир · во время подтверждения время стоит, после отмены продолжается', async ({ page }) => {
+  await openWorld(page)
+  await play(page)
+  await advance(page, 0, 30)
+  for (const [i, escape] of [false, true].entries()) {
+    await button(page, 'Новый мир').click()
+    const dialog = page.getByRole('dialog', { name: 'Создать новый мир?' })
+    await expect(dialog).toBeVisible()
+    await passTime(page, 10_000)
+    if (escape) await page.keyboard.press('Escape')
+    else await button(dialog, 'Отмена').click()
+    await expect(button(page, 'Пауза')).toBeEnabled()
+    const from = 30 + 10 * i
+    await advance(page, from, from + 10)
+  }
 })

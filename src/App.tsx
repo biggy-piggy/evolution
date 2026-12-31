@@ -12,6 +12,7 @@ import {
   type ComponentProps,
   type NamedExoticComponent,
   type ReactNode,
+  type SyntheticEvent,
 } from 'react'
 import { useSound } from './audio/useSound'
 import { SoundControl } from './ui/SoundControl'
@@ -79,6 +80,7 @@ export default function App() {
   const [copied, setCopied] = useState<string>()
   const [unconfirmedCheckpoint, setUnconfirmedCheckpoint] = useState<string>()
   const copyRevision = useRef(0)
+  const newWorldDialog = useRef<HTMLDialogElement>(null)
   const [history, setHistory] = useState<HistorySelection | null>(null)
   const historyActive = useRef(false)
   const historyPlayback = useRef<Snapshot | null>(null)
@@ -87,7 +89,7 @@ export default function App() {
   const selected = useView(state => state.selected)
 
   const updateVisibility = useCallback(() => {
-    session.setHidden(document.hidden || graphicsBlocked.current || historyActive.current)
+    session.setHidden(document.hidden || graphicsBlocked.current || historyActive.current || Boolean(newWorldDialog.current?.open))
   }, [session])
 
   const updateGraphics = useCallback((next: GraphicsStatus) => {
@@ -97,6 +99,7 @@ export default function App() {
   }, [updateVisibility])
 
   const restart = useCallback((next: SessionOptions, fresh = false) => {
+    newWorldDialog.current?.close()
     copyRevision.current += 1
     setCopied(undefined)
     historyActive.current = false
@@ -160,13 +163,31 @@ export default function App() {
     changeSession({ ...crossing, stock: stock === 80 ? 10 : 80 })
   }
 
-  function newWorld() {
-    changeSession(randomWorld(), true)
+  function requestNewWorld(event: SyntheticEvent<HTMLButtonElement>) {
+    // WebKit does not focus a clicked button before the dialog saves its return target.
+    event.currentTarget.focus({ preventScroll: true })
+    newWorldDialog.current?.showModal()
+    updateVisibility()
   }
 
-  async function copyLink() {
+  function cancelNewWorld(event: SyntheticEvent) {
+    event.preventDefault()
+    newWorldDialog.current?.close()
+    updateVisibility()
+  }
+
+  async function shareWorld() {
     const request = ++copyRevision.current
+    setCopied(undefined)
     const url = sessionUrl(window.location.href, options)
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `Evolution · ${worldName(seed)}`, url })
+        return
+      } catch (error) {
+        if (request !== copyRevision.current || (error instanceof DOMException && error.name === 'AbortError')) return
+      }
+    }
     try {
       await navigator.clipboard.writeText(url)
       if (request === copyRevision.current) setCopied('Ссылка скопирована')
@@ -255,10 +276,10 @@ export default function App() {
 
   return (
     <main className={styles.app} ref={viewportRef} onClickCapture={event => {
-      if (event.target instanceof Element && !event.target.closest('header')) sound.interact()
+      if (event.target instanceof Element && !event.target.closest('header, dialog')) sound.interact()
     }} data-focused={selected !== null || browsingHistory}
       data-crossing={stock !== null} data-history={browsingHistory} data-finished={finished} onKeyDown={event => {
-        if (browsingHistory && !event.defaultPrevented && event.key === 'Escape') closeHistory()
+        if (browsingHistory && !newWorldDialog.current?.open && !event.defaultPrevented && event.key === 'Escape') closeHistory()
       }}>
       <div className={styles.dawn} aria-hidden="true" />
       <header className={styles.header}>
@@ -268,18 +289,28 @@ export default function App() {
           <p>{year ? `${years.format(year)} лет назад` : 'Настоящее время'}</p>
         </div>
         <div className={styles.actions} data-marker-obstacle>
-          {stock === null && <button type="button" className={styles.control} onClick={() => changeSession(crossing)}>Переправа</button>}
-          <button type="button" className={styles.control} onClick={newWorld}>Новый мир</button>
-          <button type="button" className={styles.control} onClick={() => void copyLink()} aria-label="Скопировать ссылку с seed">
+          <button type="button" className={styles.control} onClick={requestNewWorld} aria-haspopup="dialog">Новый мир</button>
+          <button type="button" className={styles.control} onClick={() => void shareWorld()} aria-label="Поделиться">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-              <path d="M10 14a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m0 12-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0" />
+              <circle cx="5" cy="12" r="3" /><circle cx="18" cy="5" r="3" /><circle cx="18" cy="19" r="3" />
+              <path d="M7.65 10.6 15.35 6.4m-7.7 7 7.7 4.2" />
             </svg>
-            <span>Скопировать ссылку</span>
+            <span>Поделиться</span>
           </button>
           <SoundControl sound={sound} />
           {copied && <p className={styles.copyStatus} role="status">{copied}</p>}
         </div>
       </header>
+
+      <dialog ref={newWorldDialog} className={styles.worldDialog} onCancel={cancelNewWorld}
+        aria-labelledby="new-world-title" aria-describedby="new-world-warning">
+        <h2 id="new-world-title">Создать новый мир?</h2>
+        <p id="new-world-warning">Текущий мир будет сброшен. Игра создаст новый мир с другими племенами.</p>
+        <div>
+          <button type="button" className={styles.control} onClick={cancelNewWorld}>Отмена</button>
+          <button type="button" className={styles.control} onClick={() => changeSession(randomWorld(), true)}>Создать мир</button>
+        </div>
+      </dialog>
 
       <PlaybackControls
         stock={stock}

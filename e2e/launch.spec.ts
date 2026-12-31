@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { startNewWorld } from './newWorld'
 
 test.use({ viewport: { width: 960, height: 540 } })
 
@@ -127,7 +128,7 @@ test('A1: сцена рисуется, а «Новый мир» меняет и�
   await expectPaintedPixels(page, sceneTimeout)
   const initialSeed = new URL(page.url()).searchParams.get('seed')
 
-  await page.getByRole('button', { name: 'Новый мир', exact: true }).click()
+  await startNewWorld(page)
   await expect(page).toHaveURL(url => {
     const seed = url.searchParams.get('seed')
     return Boolean(seed && seed !== initialSeed)

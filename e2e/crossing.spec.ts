@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { startNewWorld } from './newWorld'
 import type { Reply, Snapshot } from '../src/sim/protocol'
 
 type Stock = 80 | 10
@@ -312,13 +313,14 @@ test('B2/B3: production Worker завершает оба исхода и вос�
   })
 })
 
-test('B3: вход из обычного мира, Новый мир и возврат через историю браузера', async ({ page }) => {
+test('B3: вход по прямой ссылке, Новый мир и возврат через историю браузера', async ({ page }) => {
   // This route initializes several full scenes in software WebGL.
   test.setTimeout(60_000)
   await page.goto('./?seed=29')
   await expect(timer(page)).toContainText('00:00')
   const entry = button(page, 'Переправа').or(page.getByRole('link', { name: 'Переправа', exact: true }))
-  await entry.click()
+  await expect(entry).toHaveCount(0)
+  await page.goto('./?scene=eyra&stock=80')
   await expect(timer(page)).toContainText('12:00')
   const crossingUrl = page.url()
   const crossing = await opening(page)
@@ -326,7 +328,7 @@ test('B3: вход из обычного мира, Новый мир и возв
   await button(page, 'Пуск').click()
   await expect(timer(page)).toContainText(/12:0[2-9]/, { timeout: 15_000 })
 
-  await button(page, 'Новый мир').click()
+  await startNewWorld(page)
   await expect(page).toHaveURL(url => {
     const seed = url.searchParams.get('seed')
     return Boolean(seed && seed !== '29' && seed !== crossing?.seed

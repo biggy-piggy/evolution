@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { startNewWorld } from './newWorld'
 import type { Reply } from '../src/sim/protocol'
 
 type ReadyReply = Extract<Reply, { type: 'ready' }>
@@ -168,7 +169,7 @@ test('C3: обычная Эйра проходит шесть эпох, оста
   })
 
   await test.step('Новый мир получает новый seed и начинает с 00:00', async () => {
-    await button(page, 'Новый мир').click()
+    await startNewWorld(page)
     await expect(page).toHaveURL(url => {
       const seed = url.searchParams.get('seed')
       return Boolean(seed && seed !== 'eyra' && !url.searchParams.has('scene') && !url.searchParams.has('stock'))

@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Response } from '@playwright/test'
+import { startNewWorld } from './newWorld'
 
 const readyTimeout = 35_000
 const scriptType = /^(?:text|application)\/(?:x-)?(?:java|ecma)script(?:;|$)/i
@@ -59,7 +60,7 @@ test('E3 · статическая сборка загружает ресурс�
     await expect(canvas).toBeVisible({ timeout: readyTimeout })
     await expect(play).toBeEnabled({ timeout: readyTimeout })
     await expect(newWorld).toBeVisible()
-    await newWorld.click()
+    await startNewWorld(page)
 
     const next = new URL(page.url())
     expect(next.origin + next.pathname).toBe(entry.origin + entry.pathname)

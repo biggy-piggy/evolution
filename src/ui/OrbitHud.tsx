@@ -303,7 +303,7 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
               <p>{world.seed === 'eyra' ? 'Пять племён. Два берега.' : `${world.starts.length} племён начинают свой путь.`}</p>
               <p className={styles.scenarioHint}>{world.generatorVersion >= 3
                 ? 'Вращайте планету или выберите племя в списке, чтобы увидеть его стоянку за горизонтом.'
-                : 'Откройте «Переправу», чтобы увидеть одну встречу при разных запасах Нэя.'}</p>
+                : 'Выберите племя в списке или нажмите на его знак на планете, чтобы приблизиться к стоянке.'}</p>
             </section>
           ) : !details && (
             <section className={styles.event}>

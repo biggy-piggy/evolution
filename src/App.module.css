@@ -172,6 +172,54 @@
   flex: none;
 }
 
+.worldDialog {
+  width: min(26rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: clamp(1.25rem, 5vw, 2rem);
+  border: 1px solid #e6d4ad55;
+  border-radius: 1rem;
+  background: radial-gradient(ellipse at 15% 0%, #233440, transparent 80%), #081823;
+  box-shadow: 0 1.5rem 5rem #0008;
+  color: inherit;
+}
+
+.worldDialog::backdrop {
+  background: #020a12b8;
+  backdrop-filter: blur(5px);
+}
+
+.worldDialog h2 {
+  margin: 0;
+  font: normal clamp(1.6rem, 7vw, 2.15rem)/1.1 var(--serif);
+  letter-spacing: -0.025em;
+}
+
+.worldDialog p {
+  margin: 0.9rem 0 1.5rem;
+  color: var(--muted);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.worldDialog > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  justify-content: flex-end;
+}
+
+.worldDialog button:last-child {
+  border-color: var(--gold);
+  background: var(--gold);
+  color: #101c23;
+  font-weight: 650;
+}
+
+.worldDialog button:last-child:hover {
+  background: #ffda98;
+}
+
 .sound {
   position: relative;
   pointer-events: auto;
@@ -582,6 +630,7 @@
   }
 
   .actions .control {
+    min-width: 44px;
     padding-inline: 0.6rem;
     font-size: 0.85rem;
   }
