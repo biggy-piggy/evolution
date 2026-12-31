@@ -1,5 +1,7 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
+import type { SceneListener } from '../audio/types'
+import { SceneAudio } from '../scene/SceneAudio'
 import { Camera, orbitFov } from '../scene/Camera'
 import { Planet } from '../scene/Planet'
 import { createPlayback, updatePlayback } from '../scene/playback'
@@ -37,6 +39,7 @@ function ContextEvents({ onContextChange }: { onContextChange: (lost: boolean) =
 }
 
 interface WorldSceneProps {
+  listener: SceneListener
   world: WorldMap
   markers: RefObject<MarkerElements>
   onContextChange: (lost: boolean) => void
@@ -57,7 +60,7 @@ function mapKey(world: WorldMap) {
   return key
 }
 
-function SceneContent({ world, markers, playback, historyPlayback, historyPlace }: Omit<WorldSceneProps, 'onContextChange'>) {
+function SceneContent({ listener, world, markers, playback, historyPlayback, historyPlace }: Omit<WorldSceneProps, 'onContextChange'>) {
   const terrain = useMemo(() => buildTerrain(world), [world])
   const frame = useMemo(() => createPlayback(world, playback.current, terrain.sample), [world, playback, terrain])
   const reducedMotion = useRef(false)
@@ -85,13 +88,14 @@ function SceneContent({ world, markers, playback, historyPlayback, historyPlace 
       <Camera world={world} frame={frame} livePlayback={playback}
         historyCell={historyPlace?.cellId} historyFraming={historyPlace?.framing} />
       <Planet world={world} terrain={terrain} frame={frame} />
+      <SceneAudio frame={frame} listener={listener} />
       {historyPlace && <HistoryRoutes frame={frame} place={historyPlace} />}
       <MarkerProjection world={world} elements={markers} frame={frame} />
     </>
   )
 }
 
-export function WorldScene({ world, markers, onContextChange, playback, historyPlayback, historyPlace }: WorldSceneProps) {
+export function WorldScene({ listener, world, markers, onContextChange, playback, historyPlayback, historyPlace }: WorldSceneProps) {
   return (
     <Canvas
       camera={{ fov: orbitFov, position: [0, 0, 3.8], near: 0.03, far: 100 }}
@@ -100,7 +104,7 @@ export function WorldScene({ world, markers, onContextChange, playback, historyP
       gl={{ alpha: true }}
     >
       <ContextEvents onContextChange={onContextChange} />
-      <SceneContent key={mapKey(world)} world={world} markers={markers} playback={playback}
+      <SceneContent listener={listener} key={mapKey(world)} world={world} markers={markers} playback={playback}
         historyPlayback={historyPlayback} historyPlace={historyPlace} />
     </Canvas>
   )

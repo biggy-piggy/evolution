@@ -13,6 +13,8 @@ import {
   type NamedExoticComponent,
   type ReactNode,
 } from 'react'
+import { useSound } from './audio/useSound'
+import { SoundControl } from './ui/SoundControl'
 import { canRender } from './graphics'
 import { framesAt } from './sim/history'
 import type { PlaceFrame, Snapshot } from './sim/protocol'
@@ -64,7 +66,8 @@ export default function App() {
     () => new Worker(new URL('./sim/world.worker.ts', import.meta.url), { type: 'module' }),
     readSession(window.location.href),
   ))
-  const { options, status, world, snapshot, paused, speed, error, save } = useSyncExternalStore(session.subscribe, session.getState)
+  const state = useSyncExternalStore(session.subscribe, session.getState)
+  const { options, status, world, snapshot, paused, speed, error, save } = state
   const { seed, stock } = options
   const [Scene, setScene] = useState<NamedExoticComponent<SceneProps>>()
   const [moduleFailed, setModuleFailed] = useState(false)
@@ -218,6 +221,7 @@ export default function App() {
     updateVisibility()
   }
 
+  const sound = useSound(state, browsingHistory ? historicalSnapshot : null, graphics !== 'ready' || !Scene)
   const showScene = Scene && world && (graphics === 'ready' || graphics === 'lost')
   const loading = status === 'loading' || graphics === 'checking' || !Scene
   const year = yearsLeft((browsingHistory ? historicalSnapshot?.tick : snapshot?.tick) ?? (stock === null ? 0 : crossingStart))
@@ -243,7 +247,9 @@ export default function App() {
       : ''
 
   return (
-    <main className={styles.app} ref={viewportRef} data-focused={selected !== null || browsingHistory}
+    <main className={styles.app} ref={viewportRef} onClickCapture={event => {
+      if (event.target instanceof Element && !event.target.closest('header')) sound.interact()
+    }} data-focused={selected !== null || browsingHistory}
       data-crossing={stock !== null} data-history={browsingHistory} data-finished={status === 'finished'} onKeyDown={event => {
         if (browsingHistory && !event.defaultPrevented && event.key === 'Escape') closeHistory()
       }}>
@@ -263,6 +269,7 @@ export default function App() {
             </svg>
             <span>Скопировать ссылку</span>
           </button>
+          <SoundControl sound={sound} />
           {copied && <p className={styles.copyStatus} role="status">{copied}</p>}
         </div>
       </header>
@@ -290,7 +297,7 @@ export default function App() {
       {showScene && (
         <GraphicsBoundary key={attempt} onError={() => updateGraphics('unavailable')}>
           <div className={styles.scene} data-lost={graphics === 'lost'}>
-            <Scene world={world.map} playback={world.playback} historyPlayback={historyPlayback}
+            <Scene listener={sound.listener} world={world.map} playback={world.playback} historyPlayback={historyPlayback}
               historyPlace={browsingHistory ? history?.place : undefined}
               markers={markers} onContextChange={onContextChange} />
           </div>

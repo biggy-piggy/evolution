@@ -172,6 +172,71 @@
   flex: none;
 }
 
+.sound {
+  position: relative;
+  pointer-events: auto;
+}
+
+.actions .sound button {
+  width: 44px;
+  padding-inline: 0;
+}
+
+.volume {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  right: 0;
+  display: none;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.75rem;
+  background: #081823fa;
+  border: 1px solid #e6d4ad55;
+  border-radius: 0.5rem;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.volume span {
+  width: 4ch;
+  text-align: right;
+}
+
+.volume input {
+  width: 7rem;
+  height: 28px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--gold);
+}
+
+.header:has(.sound:focus-within) {
+  z-index: 5;
+}
+
+.sound:focus-within .volume {
+  display: flex;
+}
+
+@media (hover: hover) {
+  .header:has(.sound:hover) {
+    z-index: 5;
+  }
+
+  /* Keep the popover open while the pointer crosses the gap to the slider. */
+  .sound .volume {
+    display: flex;
+    visibility: hidden;
+    transition: visibility 0s 0.75s;
+  }
+
+  .sound:is(:hover, :focus-within) .volume {
+    visibility: visible;
+    transition-delay: 0s;
+  }
+}
+
 .copyStatus {
   position: absolute;
   top: 100%;
@@ -1670,6 +1735,15 @@
     --side-panel-width: clamp(8.7rem, 24vw, 11rem);
     --rail-top: 9.9rem;
     --footer-clearance: 6.35rem;
+  }
+
+  .header {
+    z-index: 5;
+  }
+
+  /* Leave the clock and Play button reachable while the slider is open. */
+  .volume {
+    right: calc(var(--side-panel-width) + 0.5rem);
   }
 
   .app[data-finished='true'] {

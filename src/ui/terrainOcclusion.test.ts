@@ -1,4 +1,4 @@
-import { BufferGeometry, Float32BufferAttribute, Vector3 } from 'three'
+import { BufferGeometry, Float32BufferAttribute, InterleavedBuffer, InterleavedBufferAttribute, Vector3 } from 'three'
 import { expect, it } from 'vitest'
 import { buildTerrainOcclusion } from './terrainOcclusion'
 
@@ -32,4 +32,53 @@ it('tests a non-indexed face from both sides', () => {
 
   expect(blocked(new Vector3(0, 0, -1), new Vector3(0, 0, 1))).toBe(true)
   expect(buildTerrainOcclusion(new BufferGeometry())).toBeNull()
+})
+
+it('reuses unchanged geometry and invalidates on either attribute replacement or version update', () => {
+  const vertices = [-1, -1, 0, 1, -1, 0, 0, 1, 0, 4, -1, 0, 6, -1, 0, 5, 1, 0]
+  const mesh = new BufferGeometry()
+    .setAttribute('position', new Float32BufferAttribute(vertices, 3))
+    .setIndex([0, 1, 2])
+  const origin = new Vector3(0, 0, 1), target = new Vector3(0, 0, -1)
+  const initial = buildTerrainOcclusion(mesh)!
+  expect(buildTerrainOcclusion(mesh)).toBe(initial)
+  expect(initial(origin, target)).toBe(true)
+
+  const positions = new Float32BufferAttribute(vertices.map((coordinate, i) => i % 3 === 0 ? coordinate + 5 : coordinate), 3)
+  mesh.setAttribute('position', positions)
+  const replacedPositions = buildTerrainOcclusion(mesh)!
+  expect(replacedPositions).not.toBe(initial)
+  expect(replacedPositions(origin, target)).toBe(false)
+
+  positions.set(vertices)
+  positions.needsUpdate = true
+  const updatedPositions = buildTerrainOcclusion(mesh)!
+  expect(updatedPositions).not.toBe(replacedPositions)
+  expect(updatedPositions(origin, target)).toBe(true)
+
+  mesh.setIndex([3, 4, 5])
+  const replacedIndex = buildTerrainOcclusion(mesh)!
+  expect(replacedIndex).not.toBe(updatedPositions)
+  expect(replacedIndex(origin, target)).toBe(false)
+
+  const index = mesh.getIndex()!
+  index.set([0, 1, 2])
+  index.needsUpdate = true
+  const updatedIndex = buildTerrainOcclusion(mesh)!
+  expect(updatedIndex).not.toBe(replacedIndex)
+  expect(updatedIndex(origin, target)).toBe(true)
+  expect(buildTerrainOcclusion(mesh)).toBe(updatedIndex)
+})
+
+it('tracks the backing buffer version for interleaved positions', () => {
+  const data = new InterleavedBuffer(new Float32Array([-1, -1, 0, 0, 1, -1, 0, 0, 0, 1, 0, 0]), 4)
+  const positions = new InterleavedBufferAttribute(data, 3, 0)
+  const mesh = new BufferGeometry().setAttribute('position', positions)
+  const initial = buildTerrainOcclusion(mesh)!
+  positions.setX(0, 4).setX(1, 6).setX(2, 5)
+  data.needsUpdate = true
+
+  const updated = buildTerrainOcclusion(mesh)!
+  expect(updated).not.toBe(initial)
+  expect(updated(new Vector3(5, 0, 1), new Vector3(5, 0, -1))).toBe(true)
 })

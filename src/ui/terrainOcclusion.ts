@@ -1,14 +1,36 @@
-import { Ray, Vector3, type BufferGeometry } from 'three'
+import { Ray, Vector3, type BufferAttribute, type BufferGeometry, type InterleavedBufferAttribute } from 'three'
 
 const trianglesPerBlock = 32
 const coordinatesPerBox = 6
 
-/** The terrain emits neighboring triangles consecutively. Keep its index and bound each run. */
+type Positions = BufferAttribute | InterleavedBufferAttribute
+
+const cache = new WeakMap<BufferGeometry, {
+  positions: Positions | undefined
+  indices: BufferAttribute | null
+  positionVersion: number
+  indexVersion: number
+  blocksRay: ReturnType<typeof indexTerrain>
+}>()
+
 export function buildTerrainOcclusion(geometry: BufferGeometry) {
   const positions = geometry.getAttribute('position')
   const indices = geometry.getIndex()
-  const triangleCount = Math.floor((indices?.count ?? positions?.count ?? 0) / 3)
-  if (!positions || triangleCount === 0) return null
+  const positionVersion = positions ? ('data' in positions ? positions.data.version : positions.version) : -1
+  const indexVersion = indices?.version ?? -1
+  const previous = cache.get(geometry)
+  if (previous && previous.positions === positions && previous.indices === indices
+    && previous.positionVersion === positionVersion && previous.indexVersion === indexVersion) return previous.blocksRay
+
+  const blocksRay = positions ? indexTerrain(positions, indices) : null
+  cache.set(geometry, { positions, indices, positionVersion, indexVersion, blocksRay })
+  return blocksRay
+}
+
+/** The terrain emits neighboring triangles consecutively. Keep its index and bound each run. */
+function indexTerrain(positions: Positions, indices: BufferAttribute | null) {
+  const triangleCount = Math.floor((indices?.count ?? positions.count) / 3)
+  if (triangleCount === 0) return null
 
   const blockCount = Math.ceil(triangleCount / trianglesPerBlock)
   const blocks = Uint32Array.from({ length: blockCount }, (_, index) => index)

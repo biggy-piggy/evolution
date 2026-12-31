@@ -132,7 +132,7 @@ function Fires({ fires, light }: { fires: readonly Placement[]; light: SceneLigh
   if (!fires.length) return null
   return (
     <>
-      <instancedMesh ref={flames} args={[undefined, undefined, fires.length]} frustumCulled={false}>
+      <instancedMesh ref={flames} name="camp-flames" args={[undefined, undefined, fires.length]} frustumCulled={false}>
         <ModelGeometry model={flame} />
         <meshBasicMaterial vertexColors color="#fff4d2" />
       </instancedMesh>
