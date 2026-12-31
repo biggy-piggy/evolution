@@ -1,15 +1,17 @@
 import { icosphere } from './icosphere'
 import { proceduralTerrain } from './landforms'
-import { fallbackStarts, findStarts } from './spawn'
+import { generatorFor, rosterFor } from './tribes'
+import { fallbackStarts, findStarts, globalStarts } from './spawn'
 import { eyraTerrain } from './terrain'
 import type { Biome, Cell, Direction, WorldMap } from './types'
 import { campVisibility } from './visibility'
 
 const seaLevel = 0
-const generatorVersion = 2
 const attemptLimit = 3
 
-interface GenerationOptions {
+export interface GenerationOptions {
+  /** Reconstruct the original five settlements of a pre-v3 world. */
+  readonly legacy?: boolean
   /** Zero loads the prepared fallback directly. */
   readonly maxAttempts?: number
   /** Overrides elevation on normal attempts for controlled terrain tests. */
@@ -75,14 +77,23 @@ function buildCells(seed: string, attempt: number, sampleHeight?: GenerationOpti
 }
 
 export function generateWorld(seed: string, options: GenerationOptions = {}): WorldMap {
-  const base = { seed, seaLevel, generatorVersion: seed === 'eyra' ? 1 : generatorVersion, faces: icosphere.faces }
+  const generatorVersion = options.legacy && seed !== 'eyra' ? 2 : generatorFor(seed)
+  const base = { seed, seaLevel, generatorVersion, faces: icosphere.faces }
+  const roster = rosterFor(seed, generatorVersion)
+  const populate = (cells: Cell[], attempt: number) => {
+    const visible = campVisibility(cells, base.faces)
+    return generatorVersion < 3 ? findStarts(cells, seed, attempt, visible)
+      : globalStarts(cells, seed, roster, attempt, visible)
+  }
   const attempts = Math.min(attemptLimit, Math.trunc(options.maxAttempts ?? attemptLimit))
   for (let attempt = 0; attempt < attempts; attempt++) {
     const cells = buildCells(seed, attempt, options.sampleHeight)
-    const starts = findStarts(cells, seed, attempt, campVisibility(cells, base.faces))
+    const starts = populate(cells, attempt)
     if (starts !== null) return { ...base, cells, starts, usedFallback: false }
   }
 
   const cells = buildCells('eyra', 0)
-  return { ...base, cells, starts: fallbackStarts(), usedFallback: true }
+  const starts = generatorVersion < 3 ? fallbackStarts() : populate(cells, attemptLimit)
+  if (!starts) throw new Error('Не удалось разместить поселения на запасной карте.')
+  return { ...base, cells, starts, usedFallback: true }
 }

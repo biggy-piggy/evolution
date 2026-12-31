@@ -2,7 +2,7 @@ import { useFrame } from '@react-three/fiber'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { Color, DynamicDrawUsage, Frustum, MathUtils, Matrix4, Object3D, Sphere, Vector3, type InstancedMesh } from 'three'
 import type { Community } from '../sim/protocol'
-import { tribes } from '../world/types'
+import { maxTribes, tribes } from '../world/tribes'
 import type { SceneLight } from './Atmosphere'
 import { tangent } from './cityGeometry'
 import { grazingCattle } from './cityModels'
@@ -13,7 +13,7 @@ import { ModelGeometry } from './Scenery'
 
 const mammoth = sculptWalker(true)
 const canoe = sculptCanoe()
-const maxPeople = Object.keys(tribes).length * 7
+const maxPeople = maxTribes * 7
 const skin = new Color('#a77051')
 const hair = new Color('#392a27')
 const hide = new Color('#6d4c37')

@@ -2286,3 +2286,125 @@
     line-height: 1;
   }
 }
+
+.tribes h2 span {
+  color: var(--gold);
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+
+.tribes:has(ul[data-scrollable]) h2 span::after {
+  content: ' ↕';
+  color: var(--gold);
+  font-size: 1.1em;
+  letter-spacing: 0;
+}
+
+.tribes[data-global] ul {
+  display: grid;
+  gap: 2px 6px;
+  pointer-events: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #e6ba71a8 transparent;
+}
+
+.tribes[data-global] .tribeButton {
+  width: 100%;
+  min-width: 0;
+  gap: 0.48rem;
+  padding-inline: 0.25rem;
+}
+
+.tribes[data-global] .tribeButton span {
+  font-size: clamp(0.94rem, 1.15vw, 1.16rem);
+  line-height: 1.1;
+}
+
+.tribes[data-global] .tribeButton svg {
+  width: 1.45rem;
+}
+
+.tribes[data-global] .tribeButton[aria-pressed='true'] {
+  background: #05131cc9;
+  border-color: color-mix(in srgb, var(--tribe-color) 50%, transparent);
+}
+
+@media (min-width: 901px) and (aspect-ratio > 6/5) {
+  .tribes[data-global] {
+    --menu-top: clamp(9.2rem, 26dvh, 18rem);
+    top: var(--menu-top);
+    width: 9.2rem;
+  }
+
+  .tribes[data-global] ul {
+    max-height: max(45px, calc(100dvh - var(--menu-top) - 7.5rem));
+  }
+
+  .app:has(.tribes[data-global]) {
+    --roster-width: 9.2rem;
+  }
+
+  .app:has(.tribes[data-global]) .transport {
+    left: calc(var(--edge) + var(--roster-width) + 1rem);
+  }
+}
+
+@media (min-width: 1200px) and (aspect-ratio > 6/5) {
+  .app:has(.tribes[data-global][data-many]) {
+    --roster-width: min(21vw, 19rem);
+  }
+
+  .tribes[data-global][data-many] {
+    width: var(--roster-width);
+  }
+
+  .tribes[data-many] ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px), (max-aspect-ratio: 6/5) {
+  .tribes[data-global] ul {
+    grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr));
+    max-height: 90px;
+  }
+
+  .tribes[data-global] .tribeButton {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.18rem;
+    padding: 2px 0;
+  }
+
+  .tribes[data-global] .tribeButton span {
+    font-size: 0.76rem;
+  }
+
+  .tribes[data-global] .tribeButton svg {
+    width: 1.1rem;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 530px) and (max-width: 900px) {
+  .tribes[data-global] {
+    width: min(29vw, 15rem);
+  }
+
+  .tribes[data-global] ul {
+    max-height: max(44px, calc(100dvh - 13.1rem));
+  }
+}
+
+@media (orientation: landscape) and (max-height: 350px) and (width < 780px) {
+  .tribes[data-global] {
+    top: 7rem;
+    width: 9.5rem;
+  }
+
+  .tribes[data-global] ul {
+    column-gap: 2px;
+    max-height: max(44px, calc(100dvh - 12.5rem));
+  }
+}

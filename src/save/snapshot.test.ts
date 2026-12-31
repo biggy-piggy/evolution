@@ -218,3 +218,21 @@ it('восстанавливает накопленную часть шага и
     expect(() => decode({ ...legacy, carryMicros: invalid })).toThrow(/неполного шага/)
   }
 })
+
+it('восстанавливает все 15 племён, отклоняет подмену чужим народом и потерю племени', () => {
+  const state = newGame('19')
+  const saved = structuredClone(encode(state))
+  expect(decode(saved).communities.map(group => group.tribeId)).toEqual(state.map.starts.map(c => c.tribeId))
+  expect(state.communities).toHaveLength(15)
+  const foreign = { ...state.communities[0], tribeId: 'aru' as const }
+  expect(() => decode(encode({ ...state, communities: [foreign, ...state.communities.slice(1)] }))).toThrow()
+  expect(() => decode(encode({ ...state, communities: state.communities.slice(1) }))).toThrow()
+})
+
+it('продолжает сохранение старого мира v2 с прежними народами и стоянками', () => {
+  const prior = advance(newGame('19', { legacy: true }), 400)
+  const restored = decode(structuredClone(encode(prior)))
+  expect(restored.communities.map(group => group.tribeId)).toEqual(['aru', 'neya', 'toro', 'kai', 'siv'])
+  expect(restored.map.starts).toEqual(prior.map.starts)
+  expect(isDeepStrictEqual(advance(restored, 100), advance(prior, 100))).toBe(true)
+})

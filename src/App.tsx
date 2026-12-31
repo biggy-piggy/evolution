@@ -21,7 +21,7 @@ import type { PlaceFrame, Snapshot } from './sim/protocol'
 import { yearsLeft } from './sim/time'
 import { archiveSnapshot, historyTime, type HistoryPlace, type HistorySelection } from './ui/historyView'
 import { Logo, OrbitHud } from './ui/OrbitHud'
-import { createSession, formatTime, readSession, sessionUrl, type SessionOptions } from './ui/session'
+import { createSession, formatTime, randomWorld, readSession, sessionUrl, type SessionOptions } from './ui/session'
 import { crossingStart, PlaybackControls } from './ui/Timeline'
 import { WorldMarkers, type MarkerElements } from './ui/WorldMarkers'
 import { returnToOrbit, useView } from './ui/view'
@@ -116,21 +116,22 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    function restoreSession() {
+    function restoreSession(initial?: SessionOptions) {
       const url = new URL(window.location.href)
-      const next = readSession(url.href)
+      const next = initial ?? readSession(url.href)
       if (next.stock === null && !url.searchParams.get('seed')) {
         url.searchParams.set('seed', next.seed)
         window.history.replaceState(window.history.state, '', url.href)
       }
       restart(next)
     }
-    restoreSession()
-    window.addEventListener('popstate', restoreSession)
+    restoreSession(session.getState().options)
+    const onPopState = () => restoreSession()
+    window.addEventListener('popstate', onPopState)
     document.addEventListener('visibilitychange', updateVisibility)
     return () => {
       copyRevision.current += 1
-      window.removeEventListener('popstate', restoreSession)
+      window.removeEventListener('popstate', onPopState)
       document.removeEventListener('visibilitychange', updateVisibility)
       session.dispose()
     }
@@ -160,9 +161,7 @@ export default function App() {
   }
 
   function newWorld() {
-    const random = crypto.getRandomValues(new Uint32Array(2))
-    const nextSeed = Array.from(random, value => value.toString(36).padStart(7, '0')).join('')
-    changeSession({ seed: nextSeed, stock: null }, true)
+    changeSession(randomWorld(), true)
   }
 
   async function copyLink() {

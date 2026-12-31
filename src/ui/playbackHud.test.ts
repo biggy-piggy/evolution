@@ -73,3 +73,15 @@ it('показывает осушенное мелководье как отме
   const flooded = { ...snapshot, seaLevel: 0.02, communities: [{ ...snapshot.communities[0], boats: true }] }
   expect(hud(80, flooded, 'neya', map)).toContain('Пролив')
 })
+
+it('называет и показывает знаки всех племён нового мира, в том числе за горизонтом', async () => {
+  const { newGame, snapshotOf } = await import('../sim/engine')
+  const { tribes } = await import('../world/types')
+  const state = newGame('19')
+  const html = hud(null, snapshotOf(state), null, state.map)
+  expect(html).toContain('15 племён')
+  for (const { tribeId } of state.map.starts) {
+    expect(html).toContain(tribes[tribeId].name)
+  }
+  expect(html.match(/<svg[^>]*><\/svg>/g)).toBeNull()
+})

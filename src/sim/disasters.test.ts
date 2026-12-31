@@ -672,13 +672,13 @@ test('a ceasefire prevents a renewed war over the same river for 2000 ticks', ()
   expect(renewed.eventId).not.toBe(peace.eventId)
 })
 
-test('ordinary worlds can stay at peace or go to war and survive to tick 18000', { timeout: process.env.CI ? 45000 : 20000 }, () => {
+test('legacy worlds can stay at peace or go to war and survive to tick 18000', { timeout: process.env.CI ? 45000 : 20000 }, () => {
   let worldsAtPeace = 0
   let worldsAtWar = 0
   let worldsWithConfirmedEvacuations = 0
   const crisisKinds = new Set<string>()
   for (const seed of ['eyra', '1', '4', '9', '20', '70', '80', '194']) {
-    let final = newGame(seed)
+    let final = newGame(seed, { legacy: true })
     while (final.tick < final.endTick) {
       const next = advance(final, 1)
       for (const [index, group] of next.communities.entries()) {

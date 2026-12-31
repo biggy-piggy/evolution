@@ -122,8 +122,8 @@ it('сохраняет собственное состояние генерат�
   expect(advance(first, 100).rngState).toBe(advance(advance(first, 40), 60).rngState)
 })
 
-it('в обычной игре с seed=1 все пять общин кормятся до финала, покидая бедные угодья', () => {
-  const initial = newGame('1')
+it('на старте v2 с seed=1 все пять общин кормятся до финала, покидая бедные угодья', () => {
+  const initial = newGame('1', { legacy: true })
   let state = initial
   const observations = initial.communities.map(c => ({
     tribeId: c.tribeId, home: c.cellId, minimum: c.food, visitedRichGround: false, returnedFed: false,

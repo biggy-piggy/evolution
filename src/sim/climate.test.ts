@@ -4,7 +4,7 @@ import type { Cell, WorldMap } from '../world/types'
 import { shorelineChanged, updateClimate, weatherAt } from './climate'
 import { advance, initializeGame } from './engine'
 
-const base = generateWorld('1')
+const base = generateWorld('1', { legacy: true })
 const initial = updateClimate(base, base, 0)
 
 it('определяет смену береговой линии так же, как прямой обход всех ячеек', () => {

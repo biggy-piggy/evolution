@@ -6,12 +6,19 @@ import type { WorldMap } from '../world/types'
 
 export type SessionOptions = { seed: string; stock: 80 | 10 | null }
 
+export function randomWorld(): SessionOptions {
+  const values = crypto.getRandomValues(new Uint32Array(2))
+  const seed = Array.from(values, value => value.toString(36).padStart(7, '0')).join('')
+  return { seed, stock: null }
+}
+
 export function readSession(href: string): SessionOptions {
   const params = new URL(href).searchParams
   if (params.get('scene') === 'eyra') {
     return { seed: 'eyra', stock: params.get('stock') === '10' ? 10 : 80 }
   }
-  return { seed: params.get('seed') || 'eyra', stock: null }
+  const seed = params.get('seed')
+  return seed ? { seed, stock: null } : randomWorld()
 }
 
 export function sessionUrl(href: string, { seed, stock }: SessionOptions) {
@@ -68,7 +75,7 @@ export interface SessionState {
 
 export function createSession(
   createWorker: () => SessionWorker,
-  initial: SessionOptions = { seed: 'eyra', stock: null },
+  initial: SessionOptions = randomWorld(),
 ) {
   const listeners = new Set<() => void>()
   let sessionId = 0

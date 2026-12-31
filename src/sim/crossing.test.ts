@@ -159,12 +159,12 @@ it.each([80, 10])('сохраняет три независимых маршру
   expect(state.rngState).not.toBe(initialState.rngState)
 })
 
-it.each(['eyra', 'случайный мир'])('ведёт пять общин обычного мира до 30:00 (%s)', seed => {
+it.each(['eyra', 'случайный мир'])('ведёт все общины обычного мира до 30:00 (%s)', seed => {
   const initial = newGame(seed)
   const result = advance(initial, 20000)
   expect(result.tick).toBe(18000)
   expect(initial.tick).toBe(0)
-  expect(result.communities).toHaveLength(5)
+  expect(result.communities.map(c => c.tribeId)).toEqual(initial.map.starts.map(c => c.tribeId))
   expect(result.communities.every(c => c.population > 0)).toBe(true)
   expect(advance(result, 10)).toBe(result)
 })
@@ -187,7 +187,7 @@ it('отдаёт карту контрольной сцены один раз и
 })
 
 it.each([80, 10, null])('сборщики продолжают ходить из дома в середине и конце партии (%s)', stock => {
-  const initial = stock === null ? newGame('регулярный сбор') : eyra(stock)
+  const initial = stock === null ? newGame('регулярный сбор', { legacy: true }) : eyra(stock)
   const observed = stock === null
     ? initial.communities.map(c => c.tribeId)
     : ['toro', 'kai', 'siv'] as const

@@ -96,7 +96,7 @@ function bridgeScenario() {
 }
 
 it('возвращает сток под управление плотины в кадре восстановления', () => {
-  const state = advance(newGame('2'), 17240)
+  const state = advance(newGame('2', { legacy: true }), 17240)
   const { source, outlet } = state.communities[0].society!.waterworks!
   const breach: Crisis = { kind: 'damBreak', tribeId: 'aru', phase: 'recovery',
     eventId: 'breach', cellId: source, cells: [source, outlet], startedAt: 17100, until: 17242, blackout: true }

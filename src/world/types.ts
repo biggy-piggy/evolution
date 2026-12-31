@@ -1,15 +1,9 @@
-export type TribeId = 'aru' | 'neya' | 'toro' | 'kai' | 'siv'
+import type { TribeId } from './tribes'
+export { tribes, type TribeId } from './tribes'
+
 export type Biome = 'ocean' | 'shallow' | 'beach' | 'grass' | 'forest' | 'desert' | 'rock' | 'snow'
 export type Direction = readonly [number, number, number]
 export type Face = readonly [number, number, number]
-
-export const tribes = {
-  aru: { name: 'Ару', emblem: 'sun', color: '#ffc629' },
-  neya: { name: 'Нэя', emblem: 'wave', color: '#28e2d5' },
-  toro: { name: 'Торо', emblem: 'flame', color: '#ff7957' },
-  kai: { name: 'Кай', emblem: 'mountain', color: '#be83ee' },
-  siv: { name: 'Сив', emblem: 'feather', color: '#67aaff' },
-} as const satisfies Record<TribeId, { name: string; emblem: string; color: string }>
 
 export interface Cell {
   readonly id: number

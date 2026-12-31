@@ -4,7 +4,7 @@ import type { Automation } from '../sim/protocol'
 import type { RuntimeCheckpoint } from '../sim/runtime'
 import { finalTick, tickMicros } from '../sim/time'
 import { randomStream } from '../world/random'
-import { tribes } from '../world/types'
+import { generatorFor, rosterFor } from '../world/tribes'
 
 const schemaVersion = 1
 // Bump this when simulation changes can alter a game's continuation.
@@ -58,12 +58,6 @@ const unit = (value: unknown): boolean => finite(value) && value >= 0 && value <
 const integer = (value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): value is number =>
   finite(value) && Number.isSafeInteger(value) && value >= min && value <= max
 const oneOf = (value: unknown, choices: readonly string[]): boolean => text(value) && choices.includes(value)
-const tribe = (value: unknown): boolean => text(value) && Object.hasOwn(tribes, value)
-const tribeCount = Object.keys(tribes).length
-
-function fullRoster(groups: unknown[]): boolean {
-  return groups.length === tribeCount && new Set(groups.filter(record).map(group => group.tribeId)).size === tribeCount
-}
 
 const biomes = ['ocean', 'shallow', 'beach', 'grass', 'forest', 'desert', 'rock', 'snow']
 const skills = ['tools', 'fire', 'shelter', 'boats', 'farming', 'herding', 'storage', 'trade', 'engineering', 'power', 'transport']
@@ -103,6 +97,13 @@ function validateState(state: unknown, recording?: unknown): asserts state is Si
     && finite(state.seaLevel) && finite(state.highWater), 'неверный шаг, уровень моря или генератор случайных чисел')
   check(record(map) && Array.isArray(map.cells) && map.cells.length > 0, 'отсутствуют ячейки карты')
 
+  // A v2 save already contains its five original camps and geography.
+  const generatorVersion = map.generatorVersion === 2 && seed !== 'eyra' ? 2 : generatorFor(seed)
+  const roster = new Set<string>(rosterFor(seed, generatorVersion))
+  const tribe = (value: unknown): boolean => text(value) && roster.has(value)
+  const fullRoster = (groups: unknown[]) => groups.length === roster.size
+    && new Set(groups.filter(record).map(group => group.tribeId)).size === roster.size
+
   const scripted = climate !== undefined
   if (scripted) {
     check([geography, seasonalMap, state.weather, state.links, state.crises, state.risks,
@@ -110,7 +111,6 @@ function validateState(state: unknown, recording?: unknown): asserts state is Si
     'смешаны данные полной партии и сценария перешейка')
   } else {
     check(endTick === finalTick && record(geography), 'неверная длительность или отсутствует география полной партии')
-    const generatorVersion = seed === 'eyra' ? 1 : 2
     check(geography.generatorVersion === generatorVersion && map.generatorVersion === generatorVersion
       && optional(seasonalMap, value => fields(value, season => season.generatorVersion === generatorVersion)),
     'неверная версия генератора карты')

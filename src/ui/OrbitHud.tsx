@@ -180,7 +180,7 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
 
   return (
     <>
-      <Tribes starts={world.starts} communities={communities} selected={selected} panelRef={tribesPanel}
+      <Tribes key={world.seed} global={world.generatorVersion >= 3} starts={world.starts} communities={communities} selected={selected} panelRef={tribesPanel}
         historical={Boolean(history)} />
       <footer className={styles.footer} data-more-open={moreOpen} data-marker-obstacle onKeyDown={event => {
         if (event.key === 'Escape' && moreOpen) {
@@ -300,8 +300,10 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
             <section className={styles.event} ref={history ? undefined : eventRef} data-dawn="true">
               <Sunrise />
               <h2>Первый рассвет</h2>
-              <p>{world.seed === 'eyra' ? 'Пять племён. Два берега.' : 'Пять племён начинают свой путь.'}</p>
-              <p className={styles.scenarioHint}>Откройте «Переправу», чтобы увидеть одну встречу при разных запасах Нэя.</p>
+              <p>{world.seed === 'eyra' ? 'Пять племён. Два берега.' : `${world.starts.length} племён начинают свой путь.`}</p>
+              <p className={styles.scenarioHint}>{world.generatorVersion >= 3
+                ? 'Вращайте планету или выберите племя в списке, чтобы увидеть его стоянку за горизонтом.'
+                : 'Откройте «Переправу», чтобы увидеть одну встречу при разных запасах Нэя.'}</p>
             </section>
           ) : !details && (
             <section className={styles.event}>

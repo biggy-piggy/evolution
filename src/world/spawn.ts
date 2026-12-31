@@ -8,7 +8,7 @@ const sites = {
   kai: [0.27, 0.47, 'forest'],
   siv: [-0.59, -0.41, 'forest'],
 } as const
-const tribeOrder = Object.keys(sites) as TribeId[]
+const tribeOrder = Object.keys(sites) as (keyof typeof sites)[]
 // V1 camp indices on the prepared Eyra terrain at attempt zero.
 const fallbackCells = { aru: 5086, neya: 8724, toro: 6723, kai: 4629, siv: 9111 } as const
 
@@ -31,7 +31,7 @@ function coastalRegions(cells: readonly Cell[]): Int32Array {
 }
 
 function isHabitable(cell: Cell, cells: readonly Cell[]): boolean {
-  if (cell.direction[2] < 0.62 || cell.height <= 0.008 || cell.height > 0.076
+  if (cell.height <= 0.008 || cell.height > 0.076
     || !cell.freshWater || cell.food <= 0) return false
 
   let low = cell.height
@@ -46,7 +46,7 @@ function isHabitable(cell: Cell, cells: readonly Cell[]): boolean {
 export function findStarts(
   cells: readonly Cell[], seed: string, attempt: number, visible: (id: number) => boolean,
 ): CampStart[] | null {
-  const habitable = cells.filter(cell => isHabitable(cell, cells))
+  const habitable = cells.filter(cell => cell.direction[2] >= 0.62 && isHabitable(cell, cells))
   if (habitable.length < tribeOrder.length) return null
   const random = randomStream(seed, 'camps', attempt)
   const regions = coastalRegions(cells)
@@ -129,4 +129,49 @@ function spreadStarts(
 
 export function fallbackStarts(): CampStart[] {
   return tribeOrder.map(tribeId => ({ tribeId, cellId: fallbackCells[tribeId] }))
+}
+
+// Spread across the globe in 3D. A pair within travelling distance leaves
+// room for early contacts even when the remaining peoples are far apart.
+export function globalStarts(
+  cells: readonly Cell[], seed: string, roster: readonly TribeId[], attempt: number, visible: (id: number) => boolean,
+): CampStart[] | null {
+  const random = randomStream(seed, 'settlement', attempt)
+  const regions = coastalRegions(cells)
+  const candidates = cells.filter(c => isHabitable(c, cells)).map(cell => ({
+    cell,
+    distance: Infinity,
+    quality: 0.26 * random() + 0.15 * cell.food + 0.03 * Number(cell.river),
+  }))
+  const chosen: Cell[] = []
+  const occupied = new Set<number>()
+  const biomes = new Set<string>()
+  const rear = Math.floor(roster.length / 4)
+  for (let i = 0; i < roster.length; i++) {
+    let best: Cell | undefined
+    let bestScore = -Infinity
+    for (const { cell, distance, quality } of candidates) {
+      if (distance < 0.32) continue
+      const z = cell.direction[2]
+      if (i < 2 && z <= 0.5) continue
+      if (i >= 2 && i < rear + 2 && z >= -0.15) continue
+      let score = quality
+      if (i === 0) score += z * 0.24
+      else if (i === 1) score += (occupied.has(regions[cell.id]) ? 0.45 : 0) - Math.abs(distance - 0.58)
+      else score += distance + (occupied.has(regions[cell.id]) ? 0 : 0.12) + (biomes.has(cell.biome) ? 0 : 0.12)
+      if (score <= bestScore || (z > 0.5 && !visible(cell.id))) continue
+      best = cell
+      bestScore = score
+    }
+    if (!best) return null
+    chosen.push(best)
+    occupied.add(regions[best.id])
+    biomes.add(best.biome)
+    const [x, y, z] = best.direction
+    for (const site of candidates) {
+      const [u, v, w] = site.cell.direction
+      site.distance = Math.min(site.distance, Math.hypot(u - x, v - y, w - z))
+    }
+  }
+  return roster.map((tribeId, i) => ({ tribeId, cellId: chosen[i].id }))
 }

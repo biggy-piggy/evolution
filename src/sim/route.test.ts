@@ -26,7 +26,7 @@ it('на стандартной Эйре возвращает путь чере�
 })
 
 it.each(['4', '1', 'eyra'])('меняет путь Ару — Нэя после оттепели на карте %s', seed => {
-  const base = generateWorld(seed)
+  const base = generateWorld(seed, { legacy: true })
   const aru = base.starts.find(camp => camp.tribeId === 'aru')!.cellId
   const neya = base.starts.find(camp => camp.tribeId === 'neya')!.cellId
   const cold = updateClimate(base, base, 7500).map

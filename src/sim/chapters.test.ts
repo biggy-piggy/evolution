@@ -79,8 +79,8 @@ it.each([
   ['20', 'automation-restored', true],
   ['70', 'automation-isolated', false],
   ['0', 'automation-peace', true],
-  ['4', 'automation-peace', true],
-  ['atlas', 'automation-peace', false],
+  ['4', 'automation-peace', false],
+  ['atlas', 'automation-peace', true],
 ] as const)('собирает три главы мира %s (%s, мост: %s)', { timeout: 20000 }, (seed, outcome, hasBridge) => {
   const snapshot = snapshotOf(advance(newGame(seed), finalTick))
   const selected = chapters(snapshot)

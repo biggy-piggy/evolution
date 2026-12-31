@@ -40,7 +40,12 @@ function drawCount(page: Page) {
 async function expectRendered(page: Page, afterDraws = 0) {
   await expect(page.locator('canvas')).toBeVisible({ timeout: 12_000 })
   await expect.poll(() => drawCount(page), { timeout: 12_000 }).toBeGreaterThan(afterDraws)
-  await expect(page.locator('button[aria-label^="Стоянка "]')).toHaveCount(5)
+  const list = page.getByRole('group', { name: 'Племена', exact: true })
+  await expect(list).toBeVisible()
+  const count = await list.getByRole('button').count()
+  expect(count).toBeGreaterThanOrEqual(5)
+  expect(count).toBeLessThanOrEqual(15)
+  await expect(page.locator('button[aria-label^="Стоянка "]')).toHaveCount(count)
 }
 
 function collectBrowserErrors(page: Page) {
@@ -208,7 +213,7 @@ test('A3: на 390 × 844 проекция выбранной стоянки п�
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 568, height: 320 })
-  await page.goto('./?seed=0')
+  await page.goto('./?seed=eyra')
   await expectRendered(page)
   await expect(page.getByRole('timer', { name: 'Время мира', exact: true })).toHaveText('00:00')
 
@@ -266,40 +271,26 @@ test('A3: поворот скрывает метку Торо, сброс воз
   expect(errors).toEqual([])
 })
 
-test('A3: у мира с seed=29 все пять меток стоянок доступны при 844 × 390', async ({ page }) => {
-  test.setTimeout(45_000)
-  await page.setViewportSize({ width: 844, height: 390 })
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  const errors = collectBrowserErrors(page)
-  await observeDraws(page)
-  await page.goto('./?seed=29')
-  await expectRendered(page)
-
-  for (const name of ['Ару', 'Нэя', 'Торо', 'Кай', 'Сив']) {
-    const marker = page.getByRole('button', { name: 'Стоянка ' + name, exact: true })
-    await expect(marker).toBeInViewport({ ratio: 1 })
-    await marker.click({ trial: true })
-  }
-  expect(errors).toEqual([])
-})
-
-test('A3: у мира с seed=0 все пять меток стоянок доступны при 667 × 375', async ({ page }) => {
-  test.setTimeout(45_000)
-  await page.setViewportSize({ width: 667, height: 375 })
-  await page.emulateMedia({ reducedMotion: 'reduce' })
-  const errors = collectBrowserErrors(page)
-  await observeDraws(page)
-  await page.goto('./?seed=0')
-  await expectRendered(page)
-
-  for (const name of ['Ару', 'Нэя', 'Торо', 'Кай', 'Сив']) {
-    const marker = page.getByRole('button', { name: 'Стоянка ' + name, exact: true })
-    await expect(marker).toBeVisible()
-    await expect(marker).toBeInViewport({ ratio: 1 })
-    await marker.click({ trial: true })
-  }
-  expect(errors).toEqual([])
-})
+for (const [seed, width, height] of [['29', 844, 390], ['0', 667, 375]] as const) {
+  test(`Стоянки мира ${seed} доступны на видимом полушарии при ${width} × ${height}`, async ({ page }) => {
+    test.setTimeout(45_000)
+    await page.setViewportSize({ width, height })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const errors = collectBrowserErrors(page)
+    await observeDraws(page)
+    await page.goto('./?seed=' + seed)
+    await expectRendered(page)
+    const roster = await page.getByRole('group', { name: 'Племена' }).getByRole('button').allTextContents()
+    const markers = page.getByRole('button', { name: /^Стоянка / })
+    await expect.poll(() => markers.count()).toBeGreaterThanOrEqual(2)
+    for (const marker of await markers.all()) {
+      expect(roster).toContain((await marker.getAttribute('aria-label'))!.slice('Стоянка '.length))
+      await expect(marker).toBeInViewport({ ratio: 1 })
+      await marker.click({ trial: true })
+    }
+    expect(errors).toEqual([])
+  })
+}
 
 test('A3: запоздалый отказ копирования старой ссылки сохраняет новый URL', async ({ page }) => {
   test.setTimeout(45_000)
@@ -348,5 +339,58 @@ test('A3: запоздалый отказ копирования старой с
   })
   expect(urlAfterReject).toBe(newUrl)
   await expect(page).toHaveURL(newUrl)
+  expect(errors).toEqual([])
+})
+
+test('Народы · чистая ссылка создаёт новый мир, адрес с seed повторяет его', async ({ page }) => {
+  const panel = page.getByRole('group', { name: 'Племена', exact: true })
+  await page.goto('./')
+  await expect(panel).toBeVisible()
+  const url = new URL(page.url())
+  const seed = url.searchParams.get('seed')
+  expect(seed).toBeTruthy()
+  expect(seed).not.toBe('eyra')
+  const roster = await panel.getByRole('button').allTextContents()
+  expect(roster.length).toBeGreaterThanOrEqual(5)
+  expect(roster.length).toBeLessThanOrEqual(15)
+  await page.reload()
+  await expect(page).toHaveURL(url.href)
+  await expect(panel.getByRole('button')).toHaveText(roster)
+  await page.goto('./')
+  await expect(panel).toBeVisible()
+  expect(new URL(page.url()).searchParams.get('seed')).not.toBe(seed)
+  await page.goBack()
+  await expect(panel.getByRole('button')).toHaveText(roster)
+})
+
+test('Народы · доступны все 15 стоянок из списка, включая обратную сторону планеты', async ({ page }) => {
+  test.setTimeout(60_000)
+  const errors = collectBrowserErrors(page)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('./?seed=19')
+  const panel = page.getByRole('group', { name: 'Племена', exact: true })
+  const buttons = panel.getByRole('button')
+  await expect(buttons).toHaveCount(15)
+  const names = await buttons.allTextContents()
+  const markers = page.getByRole('button', { name: /^Стоянка / })
+  await expect.poll(() => markers.count()).toBeGreaterThanOrEqual(2)
+  expect(await markers.count()).toBeLessThan(15)
+  // The third start is on the far hemisphere. Its card must still be reachable.
+  await expect(page.getByRole('button', { name: 'Стоянка ' + names[2], exact: true })).toBeHidden()
+  for (const [i, name] of names.entries()) {
+    await buttons.nth(i).click()
+    await expect(buttons.nth(i)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  }
+  for (const [width, height] of [[1440, 810], [1280, 720], [390, 844], [844, 390], [568, 300], [1024, 600]]) {
+    await page.setViewportSize({ width, height })
+    const last = buttons.last()
+    await last.click({ timeout: 3500 })
+    await expect(last).toBeInViewport({ ratio: 0.98 })
+    await expect(page.getByRole('heading', { name: names[14], exact: true })).toBeVisible()
+    await buttons.first().click({ timeout: 3500 })
+    await expect(buttons.first()).toBeInViewport({ ratio: 0.98 })
+    await expect(page.getByRole('heading', { name: names[0], exact: true })).toBeVisible()
+  }
   expect(errors).toEqual([])
 })

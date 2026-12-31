@@ -23,6 +23,14 @@ function isConnectedByShallows(world: WorldMap): boolean {
 
 function hasViableStarts(world: WorldMap): boolean {
   const camps = world.starts.map(({ cellId }) => world.cells[cellId])
+  if (world.generatorVersion >= 3) {
+    return camps.length >= 5 && camps.length <= 15
+      && new Set(world.starts.map(start => start.tribeId)).size === camps.length
+      && new Set(camps).size === camps.length
+      && camps.some(camp => camp.direction[2] < 0)
+      && camps.every(camp => camp.height > world.seaLevel && camp.height <= 0.076
+        && camp.freshWater && camp.food > 0 && camp.neighbors.some(id => world.cells[id].height > camp.height))
+  }
   return world.starts.map(({ tribeId }) => tribeId).join() === tribeOrder.join()
     && new Set(camps).size === 5
     && camps.every((camp, index) => {
@@ -218,7 +226,7 @@ describe('generateWorld', () => {
     expect(hasViableStarts(world)).toBe(true)
   })
 
-  it('finds five visible, separated and supplied camps across 100 seeds', () => {
+  it('finds supplied camps across both hemispheres on 100 seeds', () => {
     let fallbacks = 0
     const topologies = new Set<string>()
     const biomePatterns = new Set<string>()
@@ -263,7 +271,9 @@ describe('generateWorld', () => {
     const world = generateWorld(seed)
     const visible = campVisibility(world.cells, world.faces)
     expect(world.usedFallback).toBe(false)
-    expect(world.starts.filter(({ cellId }) => !visible(cellId))).toEqual([])
+    const opening = world.starts.filter(({ cellId }) => world.cells[cellId].direction[2] > 0.5)
+    expect(opening.length).toBeGreaterThanOrEqual(2)
+    expect(opening.filter(({ cellId }) => !visible(cellId))).toEqual([])
   })
 
   it('uses the second attempt when the first terrain cannot support camps', () => {

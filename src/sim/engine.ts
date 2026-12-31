@@ -1,4 +1,4 @@
-import { generateWorld } from '../world/generate'
+import { generateWorld, type GenerationOptions } from '../world/generate'
 import { randomStream } from '../world/random'
 import { tribes } from '../world/types'
 import type { TribeId, WorldMap } from '../world/types'
@@ -52,8 +52,8 @@ export function initializeGame(map: WorldMap, options: GameOptions = {}): SimSta
   }
 }
 
-export function newGame(seed: string): SimState {
-  const geography = generateWorld(seed)
+export function newGame(seed: string, options?: GenerationOptions): SimState {
+  const geography = generateWorld(seed, options)
   const { map, weather } = updateClimate(geography, geography, 0)
   const game = initializeGame(map)
   return remember({
