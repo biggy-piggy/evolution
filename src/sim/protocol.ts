@@ -1,3 +1,4 @@
+import type { RecordedTick } from './recording'
 import type { Biome, TribeId, WorldMap } from '../world/types'
 
 export type Speed = 1 | 2 | 4
@@ -58,7 +59,7 @@ export type Command = { sessionId: number } & (
   | { type: 'visibility'; hidden: boolean }
 )
 
-export type RuntimeReply = { sessionId: number } & (
+export type RuntimeReply = { sessionId: number; recording?: readonly RecordedTick[] } & (
   | { type: 'ready'; map: WorldMap; snapshot: Snapshot }
   | {
     type: 'snapshot' | 'finished'

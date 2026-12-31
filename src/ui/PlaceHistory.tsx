@@ -20,7 +20,9 @@ export function placeForHistoryEvent(event: StoryEvent, snapshot: Snapshot): His
   return bridge ? { ...place, framing: 'bridge' } : place
 }
 
-export function PlaceHistory({ world, place, frames, frame, events, eventRef, onSelect, onClose, onNavigate }: {
+export function PlaceHistory({ world, place, frames, frame, events, eventRef, onSelect, onClose, onNavigate, onPlay, inReplay }: {
+  onPlay?: (tick: number) => void
+  inReplay?: boolean
   world: WorldMap
   place: HistoryPlace
   frames: readonly PlaceFrame[]
@@ -104,7 +106,7 @@ export function PlaceHistory({ world, place, frames, frame, events, eventRef, on
     <section className={styles.placeHistory} ref={eventRef} data-event-cell={place.cellId} aria-labelledby="place-history-title">
       <div className={styles.historyHeader}>
         <h2 id="place-history-title" ref={heading} tabIndex={-1}>История места</h2>
-        <button type="button" className={styles.control} onClick={onClose}>К настоящему</button>
+        <button type="button" className={styles.control} onClick={onClose}>{inReplay ? 'К записи' : 'К настоящему'}</button>
       </div>
       <p className={styles.historyPlace}>{placeName}</p>
       <label className={styles.historyPicker}>
@@ -114,6 +116,9 @@ export function PlaceHistory({ world, place, frames, frame, events, eventRef, on
           {otherFrames.length > 0 && <optgroup label="Изменения мира">{otherFrames.map(option)}</optgroup>}
         </select>
       </label>
+      {onPlay && <button type="button" className={styles.control} onClick={() => onPlay(frame.tick)}>
+        Смотреть отсюда
+      </button>}
       {comparison.length > 0 && (
         <div className={styles.historyCompare} role="group" aria-label="Сравнить моменты">
           {comparison.map(row => (

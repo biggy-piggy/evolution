@@ -206,7 +206,7 @@ function finish(state: SimState): SimState {
   return { ...state, events: [...state.events, event] }
 }
 
-export function advance(state: SimState, steps: number): SimState {
+export function advance(state: SimState, steps: number, onStep?: (next: SimState, previous: SimState) => void): SimState {
   const target = Math.min(state.endTick, state.tick + Math.max(0, Math.floor(steps)))
   if (!(target > state.tick)) return state
   let next = state
@@ -215,6 +215,7 @@ export function advance(state: SimState, steps: number): SimState {
     next = step(previous)
     if (next.tick === next.endTick) next = finish(next)
     if (next.geography) next = remember(next, previous)
+    onStep?.(next, previous)
   }
   return next
 }

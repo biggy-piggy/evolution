@@ -6,7 +6,7 @@ import { tickMicros } from './time'
 
 interface Checkpoints {
   load(fresh: boolean): Promise<RuntimeCheckpoint | undefined>
-  save(state: SimState, carryMicros: number, pauseId?: number): Promise<void>
+  save(state: SimState, carryMicros: number, pauseId?: number, recording?: RuntimeCheckpoint['recording']): Promise<void>
   close(): void
 }
 
@@ -29,7 +29,7 @@ export function createPersistentRuntime(
     if (point && store) {
       // The client terminates the Worker as soon as it sees "finished".
       const current = store
-      void current.save(point.state, point.carryMicros).then(() => {
+      void current.save(point.state, point.carryMicros, undefined, runtime.recording()).then(() => {
         if (store === current) send(reply)
       })
       return
@@ -45,7 +45,7 @@ export function createPersistentRuntime(
     if (position === lastCheckpoint && pauseId === undefined) return
     if (!force && Math.floor(position / saveInterval) === Math.floor(lastCheckpoint / saveInterval)) return
     lastCheckpoint = position
-    void store.save(point.state, point.carryMicros, pauseId)
+    void store.save(point.state, point.carryMicros, pauseId, runtime.recording())
   }
 
   function stop() {

@@ -1,5 +1,6 @@
 import type { RefObject } from 'react'
 import type { Command, Reply, SaveStatus, Snapshot, Speed } from '../sim/protocol'
+import { Replay } from '../sim/recording'
 import { finalTick, tickMicros } from '../sim/time'
 import type { WorldMap } from '../world/types'
 
@@ -59,6 +60,10 @@ export interface SessionState {
   save?: SaveStatus
   world?: ReadyWorld
   snapshot?: Snapshot
+  /** Live simulation stays paused here while snapshot and playback follow the recording. */
+  present?: Snapshot
+  recordingFrom?: number
+  seekId?: number
 }
 
 export function createSession(
@@ -71,6 +76,10 @@ export function createSession(
   let pendingPause: number | undefined
   let worker: SessionWorker | undefined
   let hidden = false
+  let replay = new Replay()
+  let timer: ReturnType<typeof setInterval> | undefined
+  let cursorMicros = 0
+  let lastTime = 0
   let state: SessionState = initialState(initial)
 
   function initialState(options: SessionOptions): SessionState {
@@ -97,8 +106,9 @@ export function createSession(
   }
 
   function fail(message: string) {
+    stopClock()
     release(false)
-    publish({ ...state, status: 'error', paused: true, error: message })
+    publish({ ...state, status: 'error', paused: true, present: undefined, error: message })
   }
 
   function post(command: Command) {
@@ -107,6 +117,62 @@ export function createSession(
     } catch {
       fail('Не удалось передать команду симуляции.')
     }
+  }
+
+  function stopClock() {
+    clearInterval(timer)
+    timer = undefined
+  }
+
+  function startClock() {
+    if (hidden || state.paused || !state.present || timer !== undefined) return
+    lastTime = Math.round(performance.now() * 1000)
+    timer = setInterval(updateReplay, 25)
+  }
+
+  function updateReplay() {
+    const { present, world, snapshot } = state
+    if (!world || !present || !snapshot || hidden || state.paused) return
+    const now = Math.round(performance.now() * 1000)
+    cursorMicros += Math.max(0, now - lastTime) * state.speed
+    lastTime = now
+    const tick = Math.floor(cursorMicros / tickMicros)
+    if (tick >= present.tick) {
+      stopClock()
+      world.playback.current = present
+      const finished = state.status === 'finished'
+      publish({ ...state, present: undefined, snapshot: present, paused: finished })
+      if (!finished) post({ type: 'resume', sessionId })
+    } else if (tick !== world.playback.current.tick) {
+      const view = replay.at(tick, present)
+      world.playback.current = view
+      if (wholeSeconds(tick) !== wholeSeconds(snapshot.tick) || view.events.length !== snapshot.events.length) {
+        publish({ ...state, snapshot: view })
+      }
+    }
+  }
+
+  function pauseLive() {
+    pendingPause = state.options.stock === null ? ++pauseId : undefined
+    const save = pendingPause && state.save?.kind !== 'warning' ? undefined : state.save
+    publish({ ...state, paused: true, save, snapshot: state.world?.playback.current ?? state.snapshot })
+    post({ type: 'pause', sessionId, ...(pendingPause && { pauseId: pendingPause }) })
+  }
+
+  function seek(request: number) {
+    if (!Number.isFinite(request) || (state.status !== 'ready' && state.status !== 'finished') || !state.world) return
+    if (!state.present && !state.paused) pauseLive()
+    if (!state.world || state.error) return
+    stopClock()
+    const { world } = state
+    const live = state.present ?? world.playback.current
+    const first = live.history?.[0]?.tick ?? replay.firstTick ?? live.tick
+    const tick = Math.max(first, Math.min(live.tick, Math.round(request)))
+    cursorMicros = tick * tickMicros
+    const snapshot = replay.at(tick, live)
+    world.playback.current = snapshot
+    publish({ ...state, paused: true, snapshot, present: tick < live.tick ? live : undefined,
+      seekId: (state.seekId ?? 0) + 1 })
   }
 
   function receive(reply: Reply) {
@@ -127,18 +193,20 @@ export function createSession(
     let { snapshot } = reply
     if (reply.type === 'ready') {
       if (state.status !== 'loading') return
+      replay.append(reply.recording ?? [])
       const finished = snapshot.tick === finalTick
       if (finished) release(false)
-      publish({ ...state, status: finished ? 'finished' : 'ready', world: { id: sessionId, map: reply.map, playback: { current: snapshot } }, snapshot })
+      publish({ ...state, recordingFrom: replay.firstTick, status: finished ? 'finished' : 'ready', world: { id: sessionId, map: reply.map, playback: { current: snapshot } }, snapshot })
       return
     }
 
     const world = state.world
     const displayed = state.snapshot
-    if (state.status !== 'ready' || !world || !displayed || snapshot.tick < world.playback.current.tick) return
+    if (state.status !== 'ready' || !world || !displayed) return
+    const last = state.present ?? world.playback.current
+    if (snapshot.tick < last.tick) return
     if (reply.append) {
-      // The HUD can lag by part of a second. Only playback has all prior packets.
-      const last = world.playback.current
+      // A packet already in flight at seek time extends the live edge, not the displayed past.
       if (snapshot.tick === last.tick) return
       const network = reply.reuseRivers && last.weather
         ? { rivers: last.weather.rivers, outlets: last.weather.outlets } : undefined
@@ -162,6 +230,12 @@ export function createSession(
         weather,
       }
     }
+    replay.append(reply.recording ?? [])
+    if (state.present) {
+      if (reply.type === 'finished') release(false)
+      publish({ ...state, status: reply.type === 'finished' ? 'finished' : state.status, present: snapshot })
+      return
+    }
     world.playback.current = snapshot
     if (reply.type === 'finished') {
       release(false)
@@ -174,6 +248,8 @@ export function createSession(
   }
 
   function start(options: SessionOptions, isHidden: boolean, fresh = false) {
+    stopClock()
+    replay = new Replay()
     release(true)
     sessionId += 1
     pauseId = 0
@@ -205,26 +281,46 @@ export function createSession(
       return () => { listeners.delete(listener) }
     },
     start,
-    dispose: () => release(true),
+    seek,
+    dispose() {
+      stopClock()
+      release(true)
+    },
     togglePause() {
+      if (state.present && state.world) {
+        const paused = !state.paused
+        if (paused) {
+          updateReplay()
+          stopClock()
+          if (!state.present) {
+            if (state.status === 'ready') pauseLive()
+            return
+          }
+        }
+        publish({ ...state, paused, snapshot: state.world.playback.current })
+        startClock()
+        return
+      }
       if (state.status !== 'ready') return
-      const paused = !state.paused
-      pendingPause = paused && state.options.stock === null ? ++pauseId : undefined
-      const save = pendingPause && state.save?.kind !== 'warning' ? undefined : state.save
-      publish({ ...state, paused, save, snapshot: state.world?.playback.current ?? state.snapshot })
-      post(paused ? { type: 'pause', sessionId, ...(pendingPause && { pauseId: pendingPause }) }
-        : { type: 'resume', sessionId })
+      if (!state.paused) return pauseLive()
+      pendingPause = undefined
+      publish({ ...state, paused: false })
+      post({ type: 'resume', sessionId })
     },
     setSpeed(speed: Speed) {
-      if (state.status !== 'ready' || state.speed === speed) return
+      if ((!state.present && state.status !== 'ready') || state.speed === speed) return
+      updateReplay()
       publish({ ...state, speed })
       post({ type: 'speed', sessionId, speed })
     },
     setHidden(isHidden: boolean) {
       if (hidden === isHidden) return
+      updateReplay()
       hidden = isHidden
+      if (hidden) stopClock()
+      else startClock()
       const snapshot = state.world?.playback.current
-      if (hidden && state.status === 'ready' && snapshot && snapshot !== state.snapshot) {
+      if (hidden && (state.status === 'ready' || state.present) && snapshot && snapshot !== state.snapshot) {
         publish({ ...state, snapshot })
       }
       post({ type: 'visibility', sessionId, hidden })

@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import type { Speed } from '../sim/protocol'
+import type { Speed, StoryEvent } from '../sim/protocol'
 import { finalTick } from '../sim/time'
 import { formatTime, type SessionOptions } from './session'
 import styles from '../App.module.css'
@@ -65,13 +65,77 @@ export function PlaybackActions({ stock, onRestart, onAlternate, inline = false 
   )
 }
 
-export function PlaybackControls({ stock, tick, speed, paused, finished, available, historicalTime, saveStatus, onToggle, onSpeed, onRestart, onAlternate }: {
+interface RecordingControls {
+  live: number
+  exactFrom: number
+  events: readonly StoryEvent[]
+  seek: (tick: number) => void
+}
+
+function Scrubber({ recording, tick, start, pause }: {
+  recording: RecordingControls
+  tick: number
+  start: number
+  pause?: () => void
+}) {
+  const { live, exactFrom, events, seek } = recording
+  const playingPast = tick < live
+  const previous = events.slice().reverse().find(e => e.tick < tick)
+  const next = events.find(e => e.tick > tick)
+  const span = live - start
+  const position = (time: number) => span ? (time - start) * 100 / span + '%' : '0%'
+  const stamp = formatTime(tick) + ',' + (tick % 10)
+  const status = tick < exactFrom ? 'Архив' : playingPast ? 'Запись' : 'Перемотка'
+
+  return (
+    <div className={styles.scrubber} role="group" aria-label="Запись партии" data-past={playingPast}>
+      <span className={styles.scrubLabel} title={tick < exactFrom ? 'В старом сохранении доступны только отдельные кадры' : undefined}>
+        {status}
+      </span>
+      <button type="button" className={styles.stepEvent} aria-label="Предыдущее событие" disabled={!previous}
+        title={previous && formatTime(previous.tick) + ' · ' + previous.title} onClick={() => previous && seek(previous.tick)}>
+        <svg viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><path d="M3 3h2v12H3zm12 0L6 9l9 6z" /></svg>
+      </button>
+      <div className={styles.seekBar} style={{ '--cursor': position(tick) } as CSSProperties}>
+        <div className={styles.eventTicks} aria-hidden="true">
+          {events.map(event => <i key={event.id} style={{ left: position(event.tick) }} />)}
+        </div>
+        <input aria-label="Перемотка времени" type="range" min={start} max={live} step={1} value={tick}
+          aria-valuetext={stamp + ' из ' + formatTime(live)} disabled={!span}
+          title="Перетащите для просмотра прошлого. Стрелки — по секунде, с Shift — по шагу."
+          onPointerDown={pause}
+          onKeyDown={event => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+            event.preventDefault()
+            seek(tick + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 1 : 10))
+          }}
+          onChange={event => seek(Number(event.target.value))} />
+        {playingPast && <span className={styles.seekHint}>{stamp}</span>}
+      </div>
+      <button type="button" className={styles.stepEvent} aria-label="Следующее событие" disabled={!next}
+        title={next && formatTime(next.tick) + ' · ' + next.title} onClick={() => next && seek(next.tick)}>
+        <svg viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><path d="M13 3h2v12h-2zM3 3l9 6-9 6z" /></svg>
+      </button>
+      <button type="button" className={styles.toPresent} disabled={!playingPast}
+        aria-label={playingPast ? 'К настоящему' : 'Текущее время'} title={'К настоящему · ' + formatTime(live)}
+        onClick={() => seek(live)}>
+        <span>{formatTime(live)}</span>
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <path d="m3 5 5 5-5 5m7-10 5 5-5 5m7-12v14" />
+        </svg>
+      </button>
+    </div>
+  )
+}
+
+export function PlaybackControls({ stock, tick, speed, paused, finished, available, historicalTime, saveStatus, recording, onToggle, onSpeed, onRestart, onAlternate }: {
   stock: SessionOptions['stock']
   tick?: number
   speed: Speed
   paused: boolean
   finished: boolean
   available: boolean
+  recording?: RecordingControls
   historicalTime?: string
   saveStatus?: ReactNode
   onToggle: () => void
@@ -87,8 +151,8 @@ export function PlaybackControls({ stock, tick, speed, paused, finished, availab
             <span>Архив</span>
             <span role="timer" aria-label="Время архива">{historicalTime}</span>
           </div>
-          {tick !== undefined && <span className={styles.liveTime}>Настоящее · {formatTime(tick)}</span>}
-          {saveStatus}
+          {tick !== undefined && <span className={styles.liveTime}>{recording && recording.live > tick ? 'Запись' : 'Настоящее'} · {formatTime(tick)}</span>}
+          {saveStatus && <div className={styles.saveStatus}>{saveStatus}</div>}
         </div>
       </section>
     )
@@ -102,6 +166,8 @@ export function PlaybackControls({ stock, tick, speed, paused, finished, availab
         <div className={styles.transportClock}>
           {tick === undefined ? <span aria-hidden="true">–:–</span> : <span role="timer" aria-label="Время мира">{formatTime(tick)}</span>}
           <span className={styles.timeLimit}>/ {formatTime(limit)}</span>
+          {recording && tick !== undefined && tick < recording.live &&
+            <span className={styles.replayTag}>{tick < recording.exactFrom ? 'Архив' : 'Запись'}</span>}
         </div>
         <div className={styles.playbackButtons}>
           <button type="button" className={`${styles.control} ${styles.playButton}`} onClick={onToggle} disabled={!available}>
@@ -119,8 +185,12 @@ export function PlaybackControls({ stock, tick, speed, paused, finished, availab
           </div>
         </div>
         <PlaybackActions stock={stock} onRestart={onRestart} onAlternate={onAlternate} inline />
-        {finished && <span className={styles.finished} role="status">{stock === null ? 'Партия завершена' : 'Переправа завершена'}</span>}
-        {saveStatus}
+        {(finished || saveStatus) && <div className={styles.saveStatus}>
+          {finished && <span role="status">{stock === null ? 'Партия завершена' : 'Переправа завершена'}</span>}
+          {saveStatus}
+        </div>}
+        {recording && tick !== undefined && <Scrubber recording={recording} tick={tick}
+          start={stock === null ? 0 : crossingStart} pause={paused ? undefined : onToggle} />}
       </div>
     </section>
   )

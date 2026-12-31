@@ -67,7 +67,9 @@ export default function App() {
     readSession(window.location.href),
   ))
   const state = useSyncExternalStore(session.subscribe, session.getState)
-  const { options, status, world, snapshot, paused, speed, error, save } = state
+  const { options, status, world, snapshot, paused, speed, error, save, present } = state
+  const live = present ?? snapshot
+  const finished = status === 'finished' && !present
   const { seed, stock } = options
   const [Scene, setScene] = useState<NamedExoticComponent<SceneProps>>()
   const [moduleFailed, setModuleFailed] = useState(false)
@@ -221,15 +223,21 @@ export default function App() {
     updateVisibility()
   }
 
+  function playFromHistory(tick: number) {
+    session.seek(tick)
+    closeHistory()
+    if (session.getState().present) session.togglePause()
+  }
+
   const sound = useSound(state, browsingHistory ? historicalSnapshot : null, graphics !== 'ready' || !Scene)
   const showScene = Scene && world && (graphics === 'ready' || graphics === 'lost')
   const loading = status === 'loading' || graphics === 'checking' || !Scene
   const year = yearsLeft((browsingHistory ? historicalSnapshot?.tick : snapshot?.tick) ?? (stock === null ? 0 : crossingStart))
-  const atCheckpoint = snapshot && (status === 'finished' || (status === 'ready' && paused))
+  const atCheckpoint = live && (status === 'finished' || (status === 'ready' && (paused || present)))
   const saveWarning = save?.kind === 'warning' ? save.message : undefined
-  const confirmedSave = atCheckpoint && save && save.kind !== 'warning' && save.tick === snapshot.tick ? save : undefined
-  const pendingCheckpoint = stock === null && world && atCheckpoint && snapshot.tick > 0 && !confirmedSave && !saveWarning
-    ? `${world.id}:${snapshot.tick}`
+  const confirmedSave = atCheckpoint && save && save.kind !== 'warning' && save.tick === live.tick ? save : undefined
+  const pendingCheckpoint = stock === null && world && atCheckpoint && live.tick > 0 && !confirmedSave && !saveWarning
+    ? `${world.id}:${live.tick}`
     : undefined
   const awaitingSave = status === 'ready' ? pendingCheckpoint : undefined
 
@@ -250,7 +258,7 @@ export default function App() {
     <main className={styles.app} ref={viewportRef} onClickCapture={event => {
       if (event.target instanceof Element && !event.target.closest('header')) sound.interact()
     }} data-focused={selected !== null || browsingHistory}
-      data-crossing={stock !== null} data-history={browsingHistory} data-finished={status === 'finished'} onKeyDown={event => {
+      data-crossing={stock !== null} data-history={browsingHistory} data-finished={finished} onKeyDown={event => {
         if (browsingHistory && !event.defaultPrevented && event.key === 'Escape') closeHistory()
       }}>
       <div className={styles.dawn} aria-hidden="true" />
@@ -279,18 +287,21 @@ export default function App() {
         tick={snapshot?.tick}
         speed={speed}
         paused={paused}
-        available={!browsingHistory && status === 'ready' && graphics === 'ready' && Boolean(Scene)}
-        finished={status === 'finished'}
+        available={!browsingHistory && (status === 'ready' || Boolean(present)) && graphics === 'ready' && Boolean(Scene)}
+        finished={finished}
+        recording={live && !loading && graphics === 'ready' && status !== 'error' ? {
+          live: live.tick, events: live.events, exactFrom: state.recordingFrom ?? live.tick, seek: session.seek,
+        } : undefined}
         historicalTime={browsingHistory && historyFrame ? historyTime(historyFrame.tick) : undefined}
         onToggle={session.togglePause}
         onSpeed={session.setSpeed}
         onRestart={() => restart(options, true)}
         onAlternate={alternateOutcome}
         saveStatus={stock === null && (
-          <div className={styles.saveStatus}>
+          <>
             {saveWarning && <div className={styles.saveWarning} role="alert" tabIndex={0}>{saveWarning}</div>}
             <div role="status">{saveWarning ? '' : saveMessage}</div>
-          </div>
+          </>
         )}
       />
 
@@ -311,11 +322,13 @@ export default function App() {
               <MapMarkers world={world.map} elements={markers} selected={browsingHistory ? null : selected} />
             </div>
             <OrbitHud
-              world={world.map} snapshot={snapshot} stock={stock} selected={selected} finished={status === 'finished'}
+              world={world.map} snapshot={snapshot} stock={stock} selected={selected} finished={finished}
+              onSeek={session.seek} seekId={state.seekId}
               eventRef={eventRef} resetSeed={() => changeSession(originalWorld)}
               onOpenHistory={openHistory}
               history={browsingHistory && history && historyFrame && historyFrames ? {
                 place: history.place, frame: historyFrame, frames: historyFrames, close: closeHistory,
+                inReplay: Boolean(present), play: historyFrame.tick < (live?.tick ?? 0) ? playFromHistory : undefined,
                 select: tick => setHistory(current => current && { ...current, tick }),
                 navigate: (place, tick) => setHistory({ place, tick }),
               } : undefined}

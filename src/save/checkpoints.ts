@@ -93,11 +93,11 @@ export function createCheckpoints(seed: string, notify: (status: SaveStatus) => 
     })
   }
 
-  async function save(state: SimState, carryMicros = 0, pauseId?: number): Promise<void> {
+  async function save(state: SimState, carryMicros = 0, pauseId?: number, recording?: RuntimeCheckpoint['recording']): Promise<void> {
     if (state.seed !== seed || state.endTick !== finalTick) return
     await enqueue(async () => {
       const connection = await connect()
-      const snapshot = encode(state, state.tick === finalTick ? 0 : carryMicros)
+      const snapshot = encode(state, state.tick === finalTick ? 0 : carryMicros, recording)
       const stored = await writeCheckpoint(connection, signal, snapshot, generation)
       if (signal.aborted) return
       generation = stored.generation

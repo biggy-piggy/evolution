@@ -21,10 +21,11 @@ export type Snapshot = {
   readonly rulesVersion: number
   readonly carryMicros?: number
   readonly state: SimState
+  readonly recording?: RuntimeCheckpoint['recording']
 }
 
-export function encode(state: SimState, carryMicros = 0): Snapshot {
-  return { schemaVersion, rulesVersion, carryMicros, state }
+export function encode(state: SimState, carryMicros = 0, recording?: RuntimeCheckpoint['recording']): Snapshot {
+  return { schemaVersion, rulesVersion, carryMicros, state, ...(recording && { recording }) }
 }
 
 type RecordValue = Record<string, unknown>
@@ -94,7 +95,7 @@ function matchesBlackout(blackout: unknown[], expected: ReadonlySet<unknown>): b
     && blackout.every(tribeId => expected.has(tribeId))
 }
 
-function validateState(state: unknown): asserts state is SimState {
+function validateState(state: unknown, recording?: unknown): asserts state is SimState {
   check(record(state), 'отсутствует состояние партии')
   const { tick, endTick, map, seed, geography, climate, seasonalMap } = state
   check(integer(endTick, 0, finalTick) && integer(tick, 0, endTick)
@@ -267,6 +268,36 @@ function validateState(state: unknown): asserts state is SimState {
       && list(entry.beliefs, belief => fields(belief, item => text(item.name) && text(item.reason) && text(item.practice)
         && cell(item.cellId) && integer(item.foundedAt, 0, at) && flag(item.hospitality) && eventBy(at)(item.sourceEventId))))))
 
+  // Old saves may have no recording, or a dense recording beginning at their restore tick.
+  if (recording !== undefined) {
+    check(Array.isArray(recording) && recording.length > 0 && recording.length <= tick + 1,
+      'неверная длина записи')
+    const first = tick + 1 - recording.length
+    const roster = state.communities
+    let expectedTick = first
+    check(Array.isArray(roster) && list(recording, row => {
+      const at = expectedTick++
+      if (!record(row) || row.tick !== at || !list(row.values, finite) || row.values.length !== 2 + 4 * roster.length
+        || !unit(row.values[1])) return false
+      for (let offset = 2; offset < row.values.length; offset += 4) {
+        if (!nonnegative(row.values[offset]) || !unit(row.values[offset + 1])
+          || !unit(row.values[offset + 2]) || !unit(row.values[offset + 3])) return false
+      }
+      const changed = new Set<number>()
+      return optional(row.groups, changes => list(changes, pair => {
+        if (!Array.isArray(pair) || pair.length !== 2) return false
+        const [index, group] = pair
+        if (!integer(index, 0, roster.length - 1) || changed.has(index)
+          || !communityAt(at)(group) || group.tribeId !== roster[index]?.tribeId) return false
+        changed.add(index)
+        return true
+      })) && (at > first || (changed.size === roster.length && (scripted || !!(row.weather && row.links))))
+        && optional(row.weather, weather) && optional(row.links, links)
+        && optional(row.crises, items => list(items, crisisAt(at)))
+        && optional(row.automation, automationAt(at))
+    }), 'неверные данные записи')
+  }
+
   function cargoKey(value: unknown): boolean {
     if (!text(value)) return false
     const [owner, home, ...rest] = value.split(':')
@@ -377,10 +408,10 @@ export function decodeCheckpoint(snapshot: unknown): RuntimeCheckpoint {
     throw new Error('Сохранение несовместимо с текущей версией игры.')
   }
   const { state, carryMicros = 0 } = snapshot
-  validateState(state)
+  validateState(state, snapshot.recording)
   const maxCarry = state.tick === state.endTick ? 0 : tickMicros - 1
   check(integer(carryMicros, 0, maxCarry), 'неверная длительность неполного шага')
-  return { state, carryMicros }
+  return { state, carryMicros, ...(snapshot.recording !== undefined && { recording: snapshot.recording as RuntimeCheckpoint['recording'] }) }
 }
 
 export function decode(snapshot: unknown): SimState {

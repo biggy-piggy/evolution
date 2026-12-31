@@ -77,7 +77,8 @@ function SceneContent({ listener, world, markers, playback, historyPlayback, his
   useFrame((_, delta) => {
     const archive = historyPlace ? historyPlayback.current : null
     const historical = archive !== null
-    const instant = historical || wasHistorical.current
+    const jump = playback.current.tick - frame.snapshot.tick
+    const instant = historical || wasHistorical.current || jump < 0 || jump > 12
     updatePlayback(frame, archive ?? playback.current, delta, reducedMotion.current || instant,
       markers.current.event?.dataset.eventCell)
     wasHistorical.current = historical

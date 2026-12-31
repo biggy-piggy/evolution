@@ -1,6 +1,7 @@
 import { advance, snapshotOf } from './engine'
 import type { SimState } from './engine'
 import type { Command, RuntimeReply, Speed } from './protocol'
+import { recordTick, type RecordedTick } from './recording'
 import { tickMicros } from './time'
 
 type Start = Extract<Command, { type: 'start' }>
@@ -9,6 +10,7 @@ export interface RuntimeCheckpoint {
   state: SimState
   /** Elapsed simulation time within the current tick, already scaled by speed. */
   carryMicros: number
+  recording?: readonly RecordedTick[]
 }
 
 interface Session {
@@ -18,6 +20,7 @@ interface Session {
   hidden: boolean
   lastUpdate: number
   carry: number
+  recording: RecordedTick[]
 }
 
 export function createRuntime(createGame: (start: Start) => SimState, send: (reply: RuntimeReply) => void) {
@@ -47,7 +50,9 @@ export function createRuntime(createGame: (start: Start) => SimState, send: (rep
 
     try {
       const previous = session.state
-      session.state = advance(previous, steps)
+      const recording: RecordedTick[] = []
+      session.state = advance(previous, steps, (next, prior) => recording.push(recordTick(next, prior)))
+      session.recording.push(...recording)
       const snapshot = snapshotOf(session.state)
       // A packet can span several milestones, e.g. after a long frame.
       const append = previous.history !== undefined
@@ -73,7 +78,7 @@ export function createRuntime(createGame: (start: Start) => SimState, send: (rep
       send({
         type: session.state.tick === session.state.endTick ? 'finished' : 'snapshot',
         sessionId: latestSessionId,
-        snapshot,
+        snapshot, recording,
         ...(append && { append: true as const }),
         ...(reuseRivers && { reuseRivers: true as const }),
         ...(recordCoast && { recordCoast: true as const }),
@@ -90,11 +95,13 @@ export function createRuntime(createGame: (start: Start) => SimState, send: (rep
       session = undefined
       try {
         const state = restored?.state ?? createGame(message)
+        const recording = restored?.recording ?? [recordTick(state)]
         session = {
+          recording: recording.slice(),
           state, speed: message.speed, paused: message.paused, hidden: message.hidden,
           lastUpdate: Math.round(now * 1000), carry: restored?.carryMicros ?? 0,
         }
-        send({ type: 'ready', sessionId: latestSessionId, map: state.geography ?? state.map, snapshot: snapshotOf(state) })
+        send({ type: 'ready', sessionId: latestSessionId, map: state.geography ?? state.map, snapshot: snapshotOf(state), recording })
       } catch (error) {
         reportError(error)
       }
@@ -123,5 +130,5 @@ export function createRuntime(createGame: (start: Start) => SimState, send: (rep
     return { state, carryMicros: state.tick < state.endTick ? carry : 0 }
   }
 
-  return { command, update, current }
+  return { command, update, current, recording: () => session?.recording.slice() }
 }

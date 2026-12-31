@@ -78,7 +78,9 @@ function Sunrise() {
 }
 
 export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef, resetSeed, onRestart, onAlternate,
-  history, onOpenHistory }: {
+  history, onOpenHistory, onSeek, seekId }: {
+  onSeek?: (tick: number) => void
+  seekId?: number
   world: WorldMap
   snapshot: Snapshot
   stock: SessionOptions['stock']
@@ -93,6 +95,8 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
     frame: PlaceFrame
     frames: readonly PlaceFrame[]
     close: () => void
+    inReplay?: boolean
+    play?: (tick: number) => void
     select: (tick: number) => void
     navigate: (place: HistoryPlace, tick: number) => void
   }
@@ -139,6 +143,13 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
       heading.current?.focus()
     }
   }, [selected, story?.id, focusRequest])
+
+  useLayoutEffect(() => {
+    if (seekId === undefined) return
+    setInspectedId(undefined)
+    setEpoch(null)
+    setChronicleFocusRequest(null)
+  }, [seekId])
 
   function closeChronicle() {
     setChronicleFocusRequest(null)
@@ -237,6 +248,10 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
               <p className={styles.epochTime}>{formatTime(story.tick)} · {inspected ? 'Из хроники' : 'Событие'}</p>
               <h2 id="story-title" ref={storyHeading} tabIndex={-1}>{story.title}</h2>
               <p>{story.reason}</p>
+              {onSeek && inspected && story.tick < tick && (
+                <button type="button" className={`${styles.control} ${styles.historyAction}`}
+                  onClick={() => onSeek(story.tick)}>К событию · {formatTime(story.tick)}</button>
+              )}
               {storyPlace && (story.kind !== 'finished' || inspected || storyPlace.framing === 'bridge') && (
                 <button type="button" className={`${styles.control} ${styles.historyAction}`}
                   onClick={event => showPlace(storyPlace, event.currentTarget)}>История места</button>
@@ -390,7 +405,8 @@ export function OrbitHud({ world, snapshot, stock, selected, finished, eventRef,
         </div>
         {history && (
           <PlaceHistory world={world} place={history.place} frames={history.frames} frame={history.frame} events={events}
-            eventRef={eventRef} onSelect={history.select} onClose={history.close} onNavigate={history.navigate} />
+            eventRef={eventRef} onSelect={history.select} onClose={history.close} onNavigate={history.navigate}
+            onPlay={history.play} inReplay={history.inReplay} />
         )}
       </StoryRail>
     </>

@@ -22,6 +22,7 @@ class Soundscape implements SceneListener {
   private view?: Snapshot
   private session?: number
   private history = false
+  private seekId?: number
   private quiet = false
   private volume = 0
 
@@ -48,7 +49,9 @@ class Soundscape implements SceneListener {
     const { world, snapshot, paused, status } = state
     const history = Boolean(archive)
     const ready = !blocked && (status === 'ready' || status === 'finished')
-    if (world?.id !== this.session || history !== this.history) this.mixer?.clear()
+    const jumped = state.seekId !== this.seekId
+    this.seekId = state.seekId
+    if (jumped || world?.id !== this.session || history !== this.history) this.mixer?.clear()
     this.session = world?.id
     this.history = history
     this.volume = volume
@@ -56,7 +59,7 @@ class Soundscape implements SceneListener {
     this.view = ready ? archive ?? snapshot : undefined
     this.visibility()
     if (!world || !snapshot) return
-    const cue = this.score(world.id, snapshot, this.active && !history, performance.now() / 1000)
+    const cue = this.score(world.id, snapshot, this.active && !history && !jumped, performance.now() / 1000)
     if (cue) void this.mixer?.play(cue.accents)
   }
 
